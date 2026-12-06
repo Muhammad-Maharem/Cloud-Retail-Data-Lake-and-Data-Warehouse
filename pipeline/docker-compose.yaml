@@ -1,0 +1,19 @@
+# Local Airflow for the Toy Store pipeline.
+#   docker compose up        -> UI on http://localhost:8080 (no login, local use only)
+#   docker compose down      -> stop it
+# The whole pipeline/ folder is mounted, so edits to the DAG or scripts show up right away.
+services:
+  airflow:
+    image: apache/airflow:3.1.3-python3.12
+    command: standalone
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      TOYSTORE_PROJECT_DIR: /opt/airflow/project
+      DUCKDB_PATH: /opt/airflow/project/data/warehouse/toystore.duckdb
+      _PIP_ADDITIONAL_REQUIREMENTS: "pandas>=2.2 numpy>=2.0 pyarrow>=16 duckdb>=1.1 dbt-core>=1.10,<2 dbt-duckdb>=1.9,<2"
+    volumes:
+      - ./:/opt/airflow/project

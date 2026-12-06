@@ -1,0 +1,10 @@
+data/*
+!data/.gitkeep
+dbt_project/target/
+dbt_project/logs/
+dbt_project/dbt_packages/
+logs/
+*.duckdb
+*.duckdb.wal
+__pycache__/
+.venv/

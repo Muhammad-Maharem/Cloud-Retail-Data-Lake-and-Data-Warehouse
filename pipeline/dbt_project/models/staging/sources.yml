@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: ods
+    schema: ods
+    tables:
+      - name: orders
+      - name: order_items
+      - name: order_item_refunds
+      - name: products
+      - name: website_sessions
+      - name: website_pageviews
+
+  - name: dq
+    schema: dq
+    description: "Data-quality output written by scripts/validate_raw.py"
+    tables:
+      - name: reconciliation
+      - name: dq_issues
+      - name: rejected_records

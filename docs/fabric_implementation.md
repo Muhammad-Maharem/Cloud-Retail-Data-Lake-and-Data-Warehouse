@@ -124,4 +124,55 @@ Two notes. Building a semantic model needs a Power BI Pro licence, so a free acc
 3. Refresh the dataflows in this order: `bronze layer` → `silver layer` → `Gold layer` → `final gold layer`.
 4. Run cell 4 of the notebook to compare against `lh_modeled`.
 5. Open `toystore_sales_dashboard`. Direct Lake picks up the new data by itself.
-6. Pause `adelcap`.
+6. To refresh the ADLS zones, run `nb_03_adls_zones`. To rebuild the warehouse, run `nb_04_warehouse_load` (sections 7 and 8).
+7. Pause `adelcap`.
+
+---
+
+## 7. ADLS Gen2 zones (`adelstorge10rg`)
+
+The documentation puts the lake on Azure Data Lake Storage Gen2 with three zones, so on 6 Dec I filled the storage account we had created and never used. `adelstorge10rg` already had the hierarchical namespace switched on. It just had nothing in it.
+
+| Container | What's in it (under `toystore/`) | Comes from |
+|---|---|---|
+| `raw` | The six source CSVs, byte for byte | `lh_raw` → `Files/raw` |
+| `processed` | The validated, typed tables as Parquet | the `raw_*` tables in `lh_raw` |
+| `curated` | The star schema as Parquet (5 dims + `fact_order_items`) | the `gold_*` tables in `lh_raw` |
+
+The notebook `nb_03_adls_zones` does all of it in one go. It creates the containers if they're missing, copies the files and writes the Parquet. The code is in [`fabric/nb_03_adls_zones.py`](../fabric/nb_03_adls_zones.py).
+
+No keys or SAS tokens are involved. Fabric reaches the storage account with my own Entra login, so the one thing it needed was a role: I gave my account **Storage Blob Data Contributor** on `adelstorge10rg` only (not on the resource group or the subscription). Owner on the subscription is not enough on its own, because Owner covers managing the account, not reading or writing the data inside it.
+
+The run took about a minute. In the portal you can see the three containers next to `$logs`, and `curated/toystore/` holds the six star-schema folders.
+
+## 8. Warehouse (`wh_toystore`)
+
+The lakehouse already answers every question through its SQL endpoint. Still, the documentation asks for a proper warehouse with T-SQL, so I added one: `wh_toystore`, in the same workspace.
+
+It loads with cross-database `CREATE TABLE ... AS SELECT` straight from `lh_raw`. Nothing gets copied by hand and there's no pipeline in between. It takes the five dims, the fact, and two session-level tables (`website_sessions`, `orders`). The conversion questions need every session, including the ones that never ordered, and the fact table only has the sessions that did.
+
+On top of that there are four views, one per business question:
+
+| View | Answers |
+|---|---|
+| `vw_quarterly_trend` | Q1, Q2, Q4: sessions, orders, conversion, revenue per order and per session, by quarter |
+| `vw_channel_performance` | Q3: the same channel grouping as the silver layer (Direct, Organic Search, Paid Search, Paid Social) |
+| `vw_campaign_performance` | Q3 in more detail, by `utm_source` / `utm_campaign` |
+| `vw_sales_by_product_month` | Gross revenue, net revenue and margin by product and month |
+
+The SQL is in [`fabric/`](../fabric/): `01_load_star_schema.sql`, `02_checks.sql` and `03_business_questions.sql`. The notebook `nb_04_warehouse_load` is a Python notebook that runs the same SQL through `%%tsql` cells, one batch per cell, so rebuilding the warehouse is a single click.
+
+What I checked afterwards, straight in the warehouse SQL editor:
+
+| Check | Result |
+|---|---|
+| `fact_order_items` rows | 40,025 (same as gold and as the local dbt build) |
+| `website_sessions` / `orders` | 472,871 / 32,313 |
+| Fact rows with a key that doesn't match a dimension | 0 |
+| Net revenue | $1,853,171.06 |
+| Paid Search revenue (`vw_channel_performance`) | $1,544,817 |
+| Quarters in `vw_quarterly_trend` | 13 (2012-Q1 to 2015-Q1) |
+
+All of it matches the dashboard and the Airflow run in [`pipeline/`](../pipeline/), so the three builds (Fabric dataflows, the warehouse and dbt on DuckDB) agree with each other.
+
+A small trap: the Fabric SQL editor doesn't split on `GO`. Each `CREATE VIEW` has to be run on its own, which is why the notebook keeps them in separate cells. Also, a query can't mix `sys.views` with user tables ("not supported in distributed processing mode"), so check the views with a separate query.

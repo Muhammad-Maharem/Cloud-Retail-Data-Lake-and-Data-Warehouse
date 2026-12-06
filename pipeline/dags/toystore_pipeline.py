@@ -1,0 +1,75 @@
+"""Toy Store pipeline: raw CSV -> validated Parquet -> DuckDB ODS -> dbt star schema -> curated Parquet.
+
+Run it by hand from the Airflow UI (Trigger DAG w/ config) or the CLI:
+    airflow dags trigger toystore_pipeline
+    airflow dags trigger toystore_pipeline --conf '{"source": "raw_dirty"}'
+
+source = "raw"        the real Maven files (the default)
+source = "raw_dirty"  a copy with 300 planted problems; the validator must catch all of them
+
+The tasks call the scripts in scripts/ and the dbt project in dbt_project/, so the
+same steps also run without Airflow (see pipeline/README.md).
+"""
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG, Param
+
+PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
+DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
+ENV = {"DUCKDB_PATH": DB, "TOYSTORE_PROJECT_DIR": PROJECT, "DBT_PROFILES_DIR": f"{PROJECT}/dbt_project",
+       "PATH": os.environ.get("PATH", "")}
+DBT = f"cd {PROJECT}/dbt_project && dbt"
+
+with DAG(
+    dag_id="toystore_pipeline",
+    description="Validate raw files, load the ODS, build and test the star schema with dbt, export curated Parquet",
+    start_date=datetime(2026, 12, 1),
+    schedule=None,
+    catchup=False,
+    default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
+    params={"source": Param("raw", enum=["raw", "raw_dirty"], description="raw = real files, raw_dirty = copy with planted problems")},
+    tags=["depi", "toystore", "dbt", "duckdb"],
+) as dag:
+
+    make_dirty_copy = BashOperator(
+        task_id="make_dirty_copy",
+        bash_command=(f'if [ "{{{{ params.source }}}}" = "raw_dirty" ]; then '
+                      f"cd {PROJECT} && python scripts/inject_issues.py; "
+                      'else echo "source=raw, nothing to plant"; fi'),
+        env=ENV,
+    )
+
+    validate_raw = BashOperator(
+        task_id="validate_raw",
+        bash_command=f'cd {PROJECT} && python scripts/validate_raw.py --source {{{{ params.source }}}} --run-id {{{{ run_id | replace(":", "-") | replace("+", "") }}}}',
+        env=ENV,
+    )
+
+    load_ods = BashOperator(task_id="load_ods", bash_command=f"cd {PROJECT} && python scripts/load_to_ods.py", env=ENV)
+
+    dbt_run_staging = BashOperator(task_id="dbt_run_staging", bash_command=f"{DBT} run --select staging", env=ENV)
+    dbt_test_staging = BashOperator(task_id="dbt_test_staging",
+                                    bash_command=f"{DBT} test --select staging assert_reconciliation_balanced", env=ENV)
+    dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} run --select marts", env=ENV)
+    dbt_test_marts = BashOperator(task_id="dbt_test_marts",
+                                  bash_command=f"{DBT} test --select marts assert_fact_keys_resolve", env=ENV)
+
+    export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
+
+    run_report = BashOperator(
+        task_id="run_report",
+        bash_command=(f"cd {PROJECT} && python -c \""
+                      "import json,duckdb,os;"
+                      "c=duckdb.connect(os.environ['DUCKDB_PATH'],read_only=True);"
+                      "print(c.sql('select * from dq.reconciliation').df().to_string(index=False));"
+                      "print(c.sql('select count(*) rows_, round(sum(net_revenue_usd),2) net_revenue from main_dwh.fact_order_items').df().to_string(index=False));"
+                      "s=json.load(open('data/processed/_dq/dq_summary.json'));"
+                      "print('answer key:', s.get('answer_key', 'no manifest for this source'))\""),
+        env=ENV,
+    )
+
+    (make_dirty_copy >> validate_raw >> load_ods >> dbt_run_staging >> dbt_test_staging
+     >> dbt_run_marts >> dbt_test_marts >> export_curated >> run_report)
