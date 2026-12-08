@@ -1,0 +1,36 @@
+table gold_dim_time
+
+	column time_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: time_key
+
+	column hour_24
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: hour_24
+
+	column minute
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: minute
+
+	column time_label
+		dataType: string
+		summarizeBy: none
+		sourceColumn: time_label
+
+	column day_part
+		dataType: string
+		summarizeBy: none
+		sourceColumn: day_part
+
+	partition gold_dim_time = m
+		mode: import
+		source =
+				let
+				    Source = Parquet.Document(File.Contents(CuratedFolder & "dim_time.parquet")),
+				    Kept = Table.SelectColumns(Source, {"time_key", "hour_24", "minute", "time_label", "day_part"}),
+				    Step0 = Table.TransformColumnTypes(Kept, {{"time_key", Int64.Type}, {"hour_24", Int64.Type}, {"minute", Int64.Type}, {"time_label", type text}, {"day_part", type text}})
+				in
+				    Step0

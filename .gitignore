@@ -1,0 +1,8 @@
+# never commit Streamlit passwords
+.streamlit/secrets.toml
+local/.streamlit/secrets.toml
+
+# local editor settings and the old Power BI zip copy
+.vscode/
+ToyStoreLocal_PowerBI/
+ToyStoreLocal_PowerBI.zip

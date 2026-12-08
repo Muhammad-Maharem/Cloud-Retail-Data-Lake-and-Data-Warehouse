@@ -1,0 +1,19 @@
+relationship 4c473294-6456-4813-a258-6b81284fba02
+	fromColumn: gold_fact_order_items.order_date_key
+	toColumn: gold_dim_date.date_key
+
+relationship 97aab3b9-b64b-4c97-b1fc-bdc137c6b522
+	fromColumn: gold_fact_order_items.order_time_key
+	toColumn: gold_dim_time.time_key
+
+relationship 1d091493-812a-4ef5-b962-bd8471a6e751
+	fromColumn: gold_fact_order_items.product_key
+	toColumn: gold_dim_product.product_key
+
+relationship 281f1d38-5817-4ade-a3ae-acd651a9ec0d
+	fromColumn: gold_fact_order_items.traffic_key
+	toColumn: gold_dim_traffic.traffic_key
+
+relationship 42eb1bd9-492a-47ce-991c-c2d5dbf8be18
+	fromColumn: gold_fact_order_items.device_key
+	toColumn: gold_dim_device.device_key

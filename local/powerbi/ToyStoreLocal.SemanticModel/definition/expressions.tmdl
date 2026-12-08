@@ -1,0 +1,1 @@
+expression CuratedFolder = "C:\Users\adelm\Cloud-Retail-Data-Lake-and-Data-Warehouse\local\data\curated\" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]

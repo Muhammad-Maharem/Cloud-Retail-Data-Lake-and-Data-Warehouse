@@ -1,0 +1,123 @@
+table gold_fact_order_items
+
+	measure 'Net Revenue' = SUM(gold_fact_order_items[net_revenue_usd])
+		formatString: \$#,0
+
+	measure 'Gross Revenue' = SUM(gold_fact_order_items[price_usd])
+		formatString: \$#,0
+
+	measure 'Gross Margin' = SUM(gold_fact_order_items[gross_margin_usd])
+		formatString: \$#,0
+
+	measure 'Refund Amount' = SUM(gold_fact_order_items[refund_amount_usd])
+		formatString: \$#,0
+
+	measure 'Total Orders' = DISTINCTCOUNT(gold_fact_order_items[order_id])
+		formatString: #,0
+
+	measure 'Items Sold' = SUM(gold_fact_order_items[items_qty])
+		formatString: #,0
+
+	measure 'Avg Order Value' = DIVIDE([Gross Revenue], [Total Orders])
+		formatString: \$#,0.00
+
+	measure 'Refund Rate' = DIVIDE([Refund Amount], [Gross Revenue])
+		formatString: 0.0%
+
+	measure 'Margin %' = DIVIDE([Gross Margin], [Gross Revenue])
+		formatString: 0.0%
+
+	column order_item_id
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: order_item_id
+
+	column order_id
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: order_id
+
+	column website_session_id
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: website_session_id
+
+	column user_id
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: user_id
+
+	column order_date_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: order_date_key
+
+	column order_time_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: order_time_key
+
+	column product_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: product_key
+
+	column device_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: device_key
+
+	column traffic_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: traffic_key
+
+	column is_primary_item
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_primary_item
+
+	column items_qty
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: items_qty
+
+	column price_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: price_usd
+
+	column cogs_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: cogs_usd
+
+	column gross_margin_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: gross_margin_usd
+
+	column refund_amount_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: refund_amount_usd
+
+	column net_revenue_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: net_revenue_usd
+
+	column net_profit_after_refunds_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: net_profit_after_refunds_usd
+
+	partition gold_fact_order_items = m
+		mode: import
+		source =
+				let
+				    Source = Parquet.Document(File.Contents(CuratedFolder & "fact_order_items.parquet")),
+				    Kept = Table.SelectColumns(Source, {"order_item_id", "order_id", "website_session_id", "user_id", "order_date_key", "order_time_key", "product_key", "device_key", "traffic_key", "is_primary_item", "items_qty", "price_usd", "cogs_usd", "gross_margin_usd", "refund_amount_usd", "net_revenue_usd", "net_profit_after_refunds_usd"}),
+				    Step0 = Table.TransformColumnTypes(Kept, {{"order_item_id", Int64.Type}, {"order_id", Int64.Type}, {"website_session_id", Int64.Type}, {"user_id", Int64.Type}, {"order_date_key", Int64.Type}, {"order_time_key", Int64.Type}, {"product_key", Int64.Type}, {"device_key", Int64.Type}, {"traffic_key", Int64.Type}, {"is_primary_item", type logical}, {"items_qty", Int64.Type}, {"price_usd", type number}, {"cogs_usd", type number}, {"gross_margin_usd", type number}, {"refund_amount_usd", type number}, {"net_revenue_usd", type number}, {"net_profit_after_refunds_usd", type number}})
+				in
+				    Step0

@@ -1,0 +1,21 @@
+table gold_dim_device
+
+	column device_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: device_key
+
+	column device_type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: device_type
+
+	partition gold_dim_device = m
+		mode: import
+		source =
+				let
+				    Source = Parquet.Document(File.Contents(CuratedFolder & "dim_device.parquet")),
+				    Kept = Table.SelectColumns(Source, {"device_key", "device_type"}),
+				    Step0 = Table.TransformColumnTypes(Kept, {{"device_key", Int64.Type}, {"device_type", type text}})
+				in
+				    Step0
