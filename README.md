@@ -4,6 +4,8 @@ DEPI graduation project, Data Engineering track. We take the Maven Fuzzy Factory
 
 The project is built twice, on purpose. Once in the cloud on Microsoft Fabric and Azure, and once on a laptop with open-source tools. Both builds give the same numbers, and that's the main check that the logic is right.
 
+![Project roadmap: from requirements to dashboards, cloud and local](docs/project_infographic.png)
+
 ## What's where
 
 | Folder / file | What it is |
