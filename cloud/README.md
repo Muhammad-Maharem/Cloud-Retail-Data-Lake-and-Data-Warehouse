@@ -1,10 +1,10 @@
-# Fabric implementation – Toy Store data platform
+# Toy Store on Microsoft Fabric
 
 _Adel Mohamed · Data Quality & Testing · 3 Dec 2026_
 
 Today I moved the project onto Microsoft Fabric. I set it up the way our instructor built the Olympics demo: a notebook loads the files, then four Dataflow Gen2 steps take the data from bronze to a finished star schema. Everything sits in a new workspace, **`toy-store-project`**, on our Azure for Students capacity (`adelcap`, F2, Spain Central). I didn't touch the instructor's workspace.
 
-There are two lakehouses, and each one tells a different part of the story.
+There are two lakehouses, each with its own job.
 
 | Lakehouse | What's in it | Why |
 |---|---|---|
@@ -17,17 +17,17 @@ At the end there's a Power BI dashboard on the `lh_raw` gold tables (section 4).
 
 ## 1. Raw pipeline (`lh_raw`)
 
-### Notebook – `nb_01_raw_ingestion_and_validation`
+### Notebook: `nb_01_raw_ingestion_and_validation`
 
 - **Cell 1:** downloads `Toy Store E-Commerce Database.zip` straight from this repo and unzips it into `Files/raw`.
 - **Cell 2:** writes each CSV out as a Delta table (`raw_orders`, `raw_order_items`, `raw_order_item_refunds`, `raw_products`, `raw_website_sessions`, `raw_website_pageviews`). It reads `"NULL"` strings as real nulls. That matters for the UTM columns.
 - **Cell 3:** builds `raw_calendar`, one row per day from 2012 to 2015. It carries ISO week and 17 US retail holidays (Thanksgiving, Black Friday, Cyber Monday and so on), 68 holiday dates in all. The holiday rules are the same ones behind the team's Dim_Date. I checked every day against it.
 - **Cell 4:** the validation (results in section 3).
 
-### Dataflow Gen2 – `bronze layer`
+### Dataflow Gen2: `bronze layer`
 One query, `bronze_order_lines`. It left-joins `order_items` → `orders` → `website_sessions` → `order_item_refunds`, so each order line carries its session (UTM source, device, referer) and its refund, if there is one. It's the same move the instructor made when he merged `athlete_data` with `noc_regions`.
 
-### Dataflow Gen2 – `silver layer`
+### Dataflow Gen2: `silver layer`
 - `silver_order_lines`: the cleaning step.
   - `channel_group` is a conditional column. No UTM and no referer means **Direct**. No UTM but a referer means **Organic Search**. `socialbook` is **Paid Social**, and everything else is **Paid Search**.
   - Missing UTM values become `direct` / `organic_search` / `none`, and a missing refund becomes 0.
@@ -38,10 +38,10 @@ One query, `bronze_order_lines`. It left-joins `order_items` → `orders` → `w
 - `silver_dim_date` is `raw_calendar` plus year, quarter, month, month name, year_month, day of week (Mon=1), weekend and holiday flags.
 - `silver_dim_time` is generated inside the dataflow: 1,440 minutes, each with hour, minute, label and day part.
 
-### Dataflow Gen2 – `Gold layer`
+### Dataflow Gen2: `Gold layer`
 `gold_dim_device` and `gold_dim_traffic` get surrogate keys from an index column. Date, time and product already have natural keys (yyyyMMdd, HHmm, product id), so their gold versions just fix the column order.
 
-### Dataflow Gen2 – `final gold layer`
+### Dataflow Gen2: `final gold layer`
 `gold_fact_order_items`: two merges swap the device and traffic text for their keys, and only the fact columns are kept. That gives the 19 columns the team's Fact_Order_items has.
 
 I kept the M code for all 13 queries as separate `.m` files. I can add them to the repo if the team wants them.
