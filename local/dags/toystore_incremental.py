@@ -65,7 +65,7 @@ with DAG(
     default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
     params={"from": Param("landing", enum=["landing", "source"],
                           description="landing = Kafka landing files, source = stream_source CSVs by watermark"),
-            "until": Param("", type="string", description="only with from=source: load up to this date")},
+            "until": Param("", type=["null", "string"], description="only with from=source: load up to this date")},
     tags=["depi", "toystore", "incremental", "kafka"],
 ) as dag:
 
