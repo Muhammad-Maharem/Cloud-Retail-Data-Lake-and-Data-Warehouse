@@ -12,13 +12,14 @@ Where the data comes from:
 Sign-in: set [auth] username and password in .streamlit/secrets.toml (or in the app's
 Secrets on Streamlit Community Cloud). With no secrets set, the dashboard opens directly.
 
-Layout:
-  sidebar      filters: date range with quick ranges, product, device, channel, item status
-  header       light/dark switch, report download, last-load strip, active filters
-  KPI cards    eight numbers with a monthly sparkline each
-  Overview     trend, channels, products, devices, conversion, revenue per session
-  Deep dive    pick a metric, a grain and a split, see the chart and table, export CSV
-  Pipeline     proof the data can be trusted: load runs, watermark, reconciliation, rejected rows
+Pages (tabs):
+  Overview        KPI cards with sparklines, insights, trend with moving average and forecast, target tracker
+  Products        product table, share over time, refunds, products bought together
+  Channels        session-to-order funnel, sources, conversion over time, channel x device
+  Time patterns   weekday x hour heatmap, daily calendar, hour and weekday profiles
+  Compare         two years side by side
+  Explorer        search order items, open one order, export
+  Pipeline        load runs, watermark, where every incoming row went, rejected rows
 """
 import hmac
 import json
@@ -27,6 +28,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -42,97 +44,178 @@ LINKS = {
     "Documentation": "https://claude.ai/artifact/PhD5yVq6JYATyt6BTR2DnT",
     "GitHub": "https://github.com/Muhammad-Maharem/Cloud-Retail-Data-Lake-and-Data-Warehouse",
 }
+TEAM = "Seif · Mohamed · Nourhan · Kerlos · Mohamed · Adel"
 
-# Two palettes, same accents. Navy / teal / amber is the project's look.
 THEMES = {
-    "light": dict(bg="#F6F4EF", card="#FFFFFF", side="#FFFFFF", line="#E4E1D8", text="#14213D",
-                  muted="#5B6474", grid="#ECEAE4", strip="#EAF3F1", chip="#FFFFFF", band="#14213D",
-                  band_text="#F6F4EF", input="#FFFFFF"),
-    "dark": dict(bg="#0D1424", card="#16213A", side="#111A2E", line="#24324F", text="#E8EDF5",
-                 muted="#9AA8BD", grid="#22304B", strip="#13253A", chip="#1B2944", band="#16213A",
-                 band_text="#F6F4EF", input="#1B2944"),
+    "light": dict(bg="#F3F1EB", card="#FFFFFF", side="#FBFAF7", line="#E3DFD5", text="#14213D",
+                  muted="#5E6778", grid="#EDEAE3", soft="#EEF5F3", input="#FFFFFF",
+                  shadow="0 1px 2px rgba(20,33,61,.06), 0 8px 24px rgba(20,33,61,.06)"),
+    "dark": dict(bg="#0B1220", card="#141E33", side="#0F182A", line="#22304B", text="#E8EDF5",
+                 muted="#97A6BC", grid="#1F2C45", soft="#122438", input="#18243C",
+                 shadow="0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25)"),
 }
-NAVY, TEAL, AMBER, CORAL, SKY, VIOLET = "#14213D", "#1F7A70", "#E9A23B", "#D9594C", "#3F88C5", "#7B61C9"
-SERIES = [TEAL, AMBER, SKY, CORAL, VIOLET, "#8A9A5B"]
+NAVY, TEAL, AMBER, CORAL, SKY, VIOLET, OLIVE = "#14213D", "#1F7A70", "#E9A23B", "#D9594C", "#3F88C5", "#7B61C9", "#8A9A5B"
+SERIES = [TEAL, AMBER, SKY, CORAL, VIOLET, OLIVE]
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-st.set_page_config(page_title="Toy Store Data Platform", page_icon="🧸", layout="wide")
+st.set_page_config(page_title="Toy Store Data Platform", page_icon="🧸", layout="wide",
+                   initial_sidebar_state="expanded")
 
 if "theme" not in st.session_state:
     st.session_state.theme = "light"
+DARK = st.session_state.theme == "dark"
 T = THEMES[st.session_state.theme]
-ACCENT_TEXT = "#7FD1C3" if st.session_state.theme == "dark" else TEAL
+ACC = "#6FD3C1" if DARK else TEAL
 
 st.markdown(f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"], .stApp {{ font-family: 'Inter', sans-serif; }}
 .stApp, [data-testid="stHeader"] {{ background: {T['bg']}; }}
-.stApp, .stApp p, .stApp label, .stApp span, .stApp li {{ color: {T['text']}; }}
-h1, h2, h3, h4, .brand-title {{ font-family: 'Space Grotesk', sans-serif !important; color: {T['text']} !important; }}
-#MainMenu, footer {{ visibility: hidden; }}
+.stApp p, .stApp label, .stApp li, .stApp span {{ color: {T['text']}; }}
+h1, h2, h3, h4, h5 {{ font-family: 'Space Grotesk', sans-serif !important; color: {T['text']} !important; letter-spacing: -.01em; }}
+#MainMenu, footer, [data-testid="stDecoration"] {{ visibility: hidden; }}
+.block-container {{ padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1500px; }}
+[data-testid="stCaptionContainer"] p {{ color: {T['muted']} !important; }}
+
 [data-testid="stSidebar"] {{ background: {T['side']}; border-right: 1px solid {T['line']}; }}
-[data-testid="stSidebar"] .side-h {{ font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 13px;
-    letter-spacing: .1em; text-transform: uppercase; color: {T['muted']}; margin: 14px 0 2px 0; }}
-[data-baseweb="input"], [data-baseweb="input"] input, [data-baseweb="select"] > div,
-[data-baseweb="base-input"], [data-testid="stDateInput"] input {{
-    background: {T['input']} !important; color: {T['text']} !important; border-color: {T['line']} !important; }}
-[data-testid="stDateInput"] div, [data-testid="stMultiSelect"] div, [data-testid="stSelectbox"] div {{
-    background-color: {T['input']} !important; color: {T['text']} !important; }}
-[data-testid="stDateInput"] input, [data-testid="stSelectbox"] input {{ color: {T['text']} !important;
-    -webkit-text-fill-color: {T['text']} !important; }}
-[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] * {{ background-color: transparent !important; }}
-[data-baseweb="tag"] {{ background: {TEAL} !important; }}
+.side-brand {{ display: flex; gap: 10px; align-items: center; margin: -6px 0 14px 0; }}
+.side-brand .logo {{ width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 20px;
+    background: linear-gradient(135deg, {TEAL}, {NAVY}); box-shadow: 0 6px 16px rgba(31,122,112,.35); }}
+.side-brand b {{ font-family: 'Space Grotesk', sans-serif; font-size: 17px; color: {T['text']}; display: block; line-height: 1.1; }}
+.side-brand span {{ font-size: 12px; color: {T['muted']} !important; }}
+.side-h {{ font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 12px; letter-spacing: .12em;
+    text-transform: uppercase; color: {T['muted']} !important; margin: 16px 0 4px 0; display: block; }}
+
+[data-testid="stDateInput"] div, [data-testid="stMultiSelect"] div, [data-testid="stSelectbox"] div,
+[data-testid="stNumberInput"] div, [data-testid="stTextInput"] div {{
+    background-color: {T['input']} !important; color: {T['text']} !important; border-color: {T['line']} !important; }}
+.stApp [data-testid="stWidgetLabel"], .stApp [data-testid="stWidgetLabel"] * {{ background-color: transparent !important; }}
+[data-testid="stMetricDelta"] {{ background: {T['soft']} !important; }}
+[data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * {{ color: {T['muted']} !important; }}
+[data-testid="stMetricLabel"] p {{ color: {T['muted']} !important; font-weight: 600; }}
+[data-testid="stAlertContainer"] p {{ color: {T['text']} !important; }}
+[data-testid="stForm"] {{ background: {T['card']}; border-color: {T['line']}; border-radius: 16px; }}
+[data-testid="stDateInput"] input, [data-testid="stSelectbox"] input, [data-testid="stNumberInput"] input,
+[data-testid="stTextInput"] input {{ color: {T['text']} !important; -webkit-text-fill-color: {T['text']} !important; }}
+[data-testid="stNumberInput"] button {{ background: {T['input']} !important; color: {T['text']} !important; }}
+[data-baseweb="tag"] {{ background: {TEAL} !important; border-radius: 8px !important; }}
 [data-baseweb="tag"] span {{ color: #FFFFFF !important; }}
 [data-baseweb="popover"] ul, [data-baseweb="popover"] li {{ background: {T['input']}; color: {T['text']}; }}
-div.stButton > button, div.stDownloadButton > button, a[data-testid="stBaseLinkButton-secondary"] {{
-    background: {T['card']}; color: {T['text']}; border: 1px solid {T['line']}; border-radius: 10px; font-weight: 600; }}
-div.stButton > button:hover, div.stDownloadButton > button:hover {{ border-color: {TEAL}; color: {ACCENT_TEXT}; }}
-div.stButton > button p, div.stDownloadButton > button p, a[data-testid="stBaseLinkButton-secondary"] p {{ color: inherit; }}
-div[data-testid="stFormSubmitButton"] > button {{ background: {TEAL}; border: none; color: #FFFFFF;
-    font-weight: 600; border-radius: 10px; height: 46px; }}
+
+div.stButton button, div.stDownloadButton button, a[data-testid^="stBaseLinkButton"] {{
+    background: {T['card']}; color: {T['text']}; border: 1px solid {T['line']}; border-radius: 12px;
+    font-weight: 600; transition: all .15s ease; box-shadow: {T['shadow']}; }}
+div.stButton button:hover, div.stDownloadButton button:hover, a[data-testid^="stBaseLinkButton"]:hover {{
+    border-color: {TEAL}; color: {ACC}; transform: translateY(-1px); }}
+div.stButton button:focus:not(:active), div.stDownloadButton button:focus:not(:active) {{
+    background: {T['card']}; color: {T['text']}; border-color: {T['line']}; }}
+div.stButton button p, div.stDownloadButton button p, a[data-testid^="stBaseLinkButton"] p {{ color: inherit; }}
+div.stButton button[kind="primary"], div.stDownloadButton button[kind="primary"] {{
+    background: linear-gradient(135deg, {TEAL}, #17625A); color: #fff; border: none; }}
+div.stButton button[kind="primary"] p, div.stDownloadButton button[kind="primary"] p {{ color: #fff; }}
+div[data-testid="stFormSubmitButton"] > button {{ background: linear-gradient(135deg, {TEAL}, #17625A); border: none;
+    color: #FFFFFF; font-weight: 600; border-radius: 12px; height: 48px; }}
 div[data-testid="stFormSubmitButton"] > button p {{ color: #FFFFFF; }}
-.stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid {T['line']}; }}
-.stTabs [data-baseweb="tab"] {{ font-weight: 600; }}
-.stTabs [data-baseweb="tab"] p {{ color: {T['muted']}; }}
-.stTabs [aria-selected="true"] p {{ color: {ACCENT_TEXT} !important; }}
-.stTabs [data-baseweb="tab-highlight"] {{ background: {AMBER}; }}
-[data-testid="stPlotlyChart"] {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px; padding: 6px; }}
-[data-testid="stMetric"] {{ background: {T['card']}; border: 1px solid {T['line']}; border-left: 5px solid {TEAL};
-    border-radius: 12px; padding: 14px 16px; }}
+
+.stTabs [data-baseweb="tab-list"] {{ gap: 6px; background: {T['card']}; padding: 6px; border-radius: 14px;
+    border: 1px solid {T['line']}; box-shadow: {T['shadow']}; overflow-x: auto; }}
+.stTabs [data-baseweb="tab"] {{ height: 40px; padding: 0 16px; border-radius: 10px; background: transparent; }}
+.stTabs [data-baseweb="tab"] p {{ color: {T['muted']}; font-weight: 600; font-size: 14px; }}
+.stTabs [aria-selected="true"] {{ background: {TEAL if DARK else NAVY} !important; }}
+.stTabs [aria-selected="true"] p {{ color: #FFFFFF !important; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none; }}
+
+[data-testid="stPlotlyChart"] {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 16px;
+    padding: 8px 6px 2px 6px; box-shadow: {T['shadow']}; }}
+[data-testid="stMetric"] {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px;
+    padding: 14px 16px; box-shadow: {T['shadow']}; }}
 [data-testid="stMetricValue"] {{ color: {T['text']}; font-family: 'Space Grotesk', sans-serif; }}
+[data-testid="stDataFrame"] {{ border-radius: 12px; overflow: hidden; border: 1px solid {T['line']}; }}
 
-.band {{ background: {T['band']}; border-radius: 16px; padding: 18px 24px; border-bottom: 5px solid {AMBER}; }}
-.band .t {{ font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; color: {T['band_text']}; margin: 0; }}
-.band .s {{ color: #BFD3D8; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin: 6px 0 0 0; }}
-.strip {{ background: {T['strip']}; border: 1px solid {T['line']}; border-radius: 12px; padding: 10px 16px;
-    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 14px; margin: 10px 0 4px 0; }}
-.strip .dot {{ display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2BB673; margin-right: 8px; }}
-.strip b {{ color: {T['text']}; }}
-.strip .r {{ color: {ACCENT_TEXT}; font-weight: 600; }}
-.chips {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0 12px 0; font-size: 13px; }}
-.chips .lbl {{ color: {T['muted']}; font-weight: 600; letter-spacing: .08em; }}
-.chip {{ background: {T['chip']}; border: 1px solid {T['line']}; border-radius: 999px; padding: 3px 12px; color: {T['text']}; }}
-.kgrid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }}
+.hero {{ position: relative; overflow: hidden; border-radius: 22px; padding: 26px 30px;
+    background: radial-gradient(1200px 300px at 85% -40%, rgba(233,162,59,.35), transparent 60%),
+                linear-gradient(120deg, #14213D 0%, #183A55 55%, #1F7A70 100%);
+    box-shadow: 0 14px 40px rgba(20,33,61,.25); }}
+.hero:after {{ content: ""; position: absolute; right: -60px; bottom: -80px; width: 260px; height: 260px; border-radius: 50%;
+    border: 36px solid rgba(255,255,255,.05); }}
+.hero .k {{ color: {AMBER} !important; font-weight: 700; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; }}
+.hero .t {{ font-family: 'Space Grotesk', sans-serif; font-size: 34px; font-weight: 700; color: #FFFFFF !important; margin: 6px 0 4px 0; line-height: 1.1; }}
+.hero .s {{ color: #C8DCE0 !important; font-size: 15px; margin: 0; max-width: 720px; }}
+.hero .pills {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }}
+.hero .pill {{ background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #EAF2F4 !important;
+    border-radius: 999px; padding: 5px 12px; font-size: 13px; }}
+.hero .pill b {{ color: #FFFFFF !important; }}
+.hero .live {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3DDC97; margin-right: 6px;
+    animation: pulse 2s infinite; }}
+@keyframes pulse {{ 0% {{ box-shadow: 0 0 0 0 rgba(61,220,151,.6); }} 70% {{ box-shadow: 0 0 0 9px rgba(61,220,151,0); }}
+    100% {{ box-shadow: 0 0 0 0 rgba(61,220,151,0); }} }}
+
+.chips {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 14px 0; font-size: 13px; }}
+.chips .lbl {{ color: {T['muted']} !important; font-weight: 700; letter-spacing: .1em; font-size: 12px; }}
+.chip {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 999px; padding: 4px 12px; color: {T['text']}; }}
+
+.kgrid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 4px 0 18px 0; }}
 @media (max-width: 1100px) {{ .kgrid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
-.kcard {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px; padding: 14px 16px 8px 16px;
-    border-top: 4px solid var(--c); }}
-.kcard .h {{ font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: {T['muted']}; }}
-.kcard .v {{ font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: {T['text']}; margin: 4px 0 2px 0; }}
-.kcard .f {{ display: flex; justify-content: space-between; font-size: 12px; color: {T['muted']}; }}
-.kcard .f .up {{ color: #2BB673; font-weight: 600; }}
-.kcard .f .down {{ color: {CORAL}; font-weight: 600; }}
-.kcard svg {{ display: block; margin-top: 6px; }}
+.kcard {{ position: relative; background: {T['card']}; border: 1px solid {T['line']}; border-radius: 18px;
+    padding: 16px 18px 10px 18px; box-shadow: {T['shadow']}; overflow: hidden; transition: transform .15s ease; }}
+.kcard:hover {{ transform: translateY(-2px); }}
+.kcard:before {{ content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--c); }}
+.kcard .top {{ display: flex; justify-content: space-between; align-items: center; }}
+.kcard .h {{ font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: {T['muted']} !important; }}
+.kcard .ic {{ width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-size: 15px;
+    background: color-mix(in srgb, var(--c) 16%, transparent); }}
+.kcard .v {{ font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; color: {T['text']} !important; margin: 6px 0 2px 0; }}
+.kcard .f {{ display: flex; justify-content: space-between; font-size: 12px; }}
+.kcard .f span {{ color: {T['muted']} !important; }}
+.kcard .f .up {{ color: #22A06B !important; font-weight: 700; }}
+.kcard .f .down {{ color: {CORAL} !important; font-weight: 700; }}
+.kcard svg {{ display: block; margin-top: 8px; }}
 
-.panel {{ background: {NAVY}; border-radius: 20px; padding: 44px 40px; min-height: 560px; border-left: 10px solid {AMBER}; }}
-.panel .kicker {{ color: {AMBER}; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: 13px; }}
-.panel .brand-title {{ color: #F6F4EF !important; font-size: 44px; line-height: 1.05; margin: 14px 0 12px 0; }}
-.panel .lead {{ color: #BFD3D8; font-size: 16px; line-height: 1.55; max-width: 480px; }}
-.stats {{ display: flex; gap: 14px; margin-top: 30px; flex-wrap: wrap; }}
-.stat {{ background: #1C2C4F; border-radius: 12px; padding: 14px 16px; min-width: 130px; }}
-.stat b {{ display: block; font-family: 'Space Grotesk', sans-serif; font-size: 24px; color: #7FD1C3; }}
-.stat span {{ color: #BFD3D8 !important; font-size: 13px; }}
-.team {{ color: #8FA3B8; font-size: 13px; margin-top: 34px; }}
-.signin h2 {{ font-size: 32px; margin-bottom: 4px; }}
+.igrid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 14px 0 6px 0; }}
+@media (max-width: 1100px) {{ .igrid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
+.ins {{ background: {T['soft']}; border: 1px solid {T['line']}; border-radius: 16px; padding: 14px 16px; }}
+.ins .e {{ font-size: 20px; }}
+.ins .a {{ font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: {ACC} !important; margin-top: 6px; }}
+.ins .b {{ font-size: 14.5px; color: {T['text']} !important; margin-top: 4px; line-height: 1.45; }}
+.ins .b b {{ color: {T['text']} !important; }}
+
+.sec {{ margin: 22px 0 10px 0; }}
+.sec .k {{ color: {AMBER} !important; font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }}
+.sec .t {{ font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; color: {T['text']} !important; }}
+.sec .d {{ color: {T['muted']} !important; font-size: 14px; }}
+
+.cmp {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 16px; padding: 14px 16px; box-shadow: {T['shadow']}; }}
+.cmp .h {{ font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: {T['muted']} !important; }}
+.cmp .row {{ display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; }}
+.cmp .a {{ font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; color: {T['text']} !important; }}
+.cmp .bb {{ color: {T['muted']} !important; font-size: 14px; }}
+.cmp .up {{ color: #22A06B !important; font-weight: 700; font-size: 13px; }}
+.cmp .down {{ color: {CORAL} !important; font-weight: 700; font-size: 13px; }}
+
+.order {{ background: {T['card']}; border: 1px solid {T['line']}; border-left: 5px solid {AMBER}; border-radius: 14px; padding: 14px 18px; }}
+.foot {{ margin-top: 36px; padding: 18px 0 0 0; border-top: 1px solid {T['line']}; display: flex; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px; font-size: 13px; }}
+.foot span {{ color: {T['muted']} !important; }}
+
+.panel {{ position: relative; overflow: hidden; border-radius: 24px; padding: 46px 42px; min-height: 600px;
+    background: radial-gradient(900px 380px at 100% 0%, rgba(233,162,59,.28), transparent 60%),
+                linear-gradient(150deg, #14213D 0%, #183A55 60%, #1F7A70 130%);
+    box-shadow: 0 20px 50px rgba(20,33,61,.3); }}
+.panel:after {{ content: ""; position: absolute; right: -90px; bottom: -110px; width: 340px; height: 340px; border-radius: 50%;
+    border: 48px solid rgba(255,255,255,.05); }}
+.panel .kicker {{ color: {AMBER} !important; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: 13px; }}
+.panel .bt {{ font-family: 'Space Grotesk', sans-serif; color: #FFFFFF !important; font-size: 48px; font-weight: 700; line-height: 1.04; margin: 14px 0 14px 0; }}
+.panel .lead {{ color: #C8DCE0 !important; font-size: 16px; line-height: 1.6; max-width: 500px; }}
+.stats {{ display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; }}
+.stat {{ background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 14px; padding: 14px 16px; min-width: 130px; }}
+.stat b {{ display: block; font-family: 'Space Grotesk', sans-serif; font-size: 24px; color: #8FE3D3 !important; }}
+.stat span {{ color: #C8DCE0 !important; font-size: 13px; }}
+.feat {{ margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; max-width: 520px; }}
+.feat span {{ color: #DCE8EA !important; font-size: 14px; }}
+.team {{ color: #9FB4C4 !important; font-size: 13px; margin-top: 30px; }}
+.signin h2 {{ font-size: 34px; margin-bottom: 2px; }}
+.signin p {{ color: {T['muted']} !important; }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -141,48 +224,62 @@ div[data-testid="stFormSubmitButton"] > button p {{ color: #FFFFFF; }}
 def credentials():
     try:
         auth = st.secrets["auth"]
-        return auth["username"], auth["password"]
+        return str(auth["username"]), str(auth["password"])
     except Exception:
         return None
 
 
+SHORT = {"Presentation": "📽 Deck", "Documentation": "📘 Docs", "GitHub": "🐙 GitHub"}
+
+
+def links_row(short=False):
+    cols = st.columns(len(LINKS))
+    for col, (label, url) in zip(cols, LINKS.items()):
+        col.link_button(SHORT[label] if short else label, url, width="stretch", help=label)
+
+
 creds = credentials()
 if creds and not st.session_state.get("signed_in"):
-    left, gap, right = st.columns([1.15, 0.08, 1])
+    st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+    left, gap, right = st.columns([1.2, 0.08, 0.9])
     with left:
-        st.markdown("""
+        st.markdown(f"""
         <div class="panel">
           <div class="kicker">DEPI · Data Engineering track</div>
-          <div class="brand-title">Toy Store<br>Data Platform</div>
-          <div class="lead">One online toy store, three years of sessions, orders and refunds,
-          built into a star schema twice: on Microsoft Fabric in the cloud and on Airflow, Kafka,
-          dbt and DuckDB locally. Both give the same numbers.</div>
+          <div class="bt">Toy Store<br>Data Platform</div>
+          <div class="lead">Three years of an online toy store's sessions, orders and refunds, built into a
+          star schema twice: on Microsoft Fabric in the cloud, and on Airflow, Kafka, dbt and DuckDB
+          locally. Both builds return the same numbers.</div>
           <div class="stats">
             <div class="stat"><b>40,025</b><span>order items</span></div>
             <div class="stat"><b>$1.85M</b><span>net revenue</span></div>
             <div class="stat"><b>300 / 300</b><span>bad rows caught</span></div>
           </div>
-          <div class="team">Seif · Mohamed · Nourhan · Kerlos · Mohamed · Adel</div>
+          <div class="feat">
+            <span>📈 Trends and a 3-month forecast</span><span>🧸 Product mix and bundles</span>
+            <span>📣 Channel funnel and sources</span><span>🕒 Weekday × hour patterns</span>
+            <span>⚖️ Year vs year comparison</span><span>🛡️ Pipeline health checks</span>
+          </div>
+          <div class="team">{TEAM}</div>
         </div>""", unsafe_allow_html=True)
     with right:
-        st.markdown("<div style='height:70px'></div>", unsafe_allow_html=True)
-        st.markdown('<div class="signin"><h2>Sign in</h2><p>Use the account the team gave you.</p></div>',
+        st.markdown("<div style='height:90px'></div>", unsafe_allow_html=True)
+        st.markdown('<div class="signin"><h2>Welcome back 👋</h2><p>Sign in with the account the team gave you.</p></div>',
                     unsafe_allow_html=True)
         with st.form("signin", clear_on_submit=False):
-            user = st.text_input("Username")
-            pwd = st.text_input("Password", type="password")
-            ok = st.form_submit_button("Open the dashboard", width="stretch")
+            user = st.text_input("Username", placeholder="Your username")
+            pwd = st.text_input("Password", type="password", placeholder="••••••••")
+            ok = st.form_submit_button("Open the dashboard  →", width="stretch")
         if ok:
-            if hmac.compare_digest(user, creds[0]) and hmac.compare_digest(pwd, creds[1]):
+            if hmac.compare_digest(user.strip(), creds[0]) and hmac.compare_digest(pwd, creds[1]):
                 st.session_state["signed_in"] = True
+                st.session_state["user"] = user.strip()
                 st.rerun()
             else:
                 st.error("Wrong username or password.")
-        st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
         st.caption("About the project")
-        cols = st.columns(len(LINKS))
-        for col, (label, url) in zip(cols, LINKS.items()):
-            col.link_button(label, url, width="stretch")
+        links_row()
     st.stop()
 
 
@@ -215,13 +312,17 @@ CHANNEL = """CASE WHEN s.website_session_id IS NULL THEN 'Unknown'
                   WHEN s.utm_source IS NULL THEN 'Organic Search'
                   WHEN s.utm_source = 'socialbook' THEN 'Paid Social'
                   ELSE 'Paid Search' END"""
+SOURCE = """CASE WHEN s.website_session_id IS NULL THEN 'unknown'
+                 WHEN s.utm_source IS NOT NULL THEN s.utm_source
+                 WHEN s.http_referer IS NOT NULL THEN regexp_extract(s.http_referer, 'www\\.([a-z]+)\\.', 1)
+                 ELSE 'direct' END"""
 
 
 @st.cache_data(ttl=60)
 def items():
-    """One row per order item, already joined to its date, product, device and channel."""
-    df = q(f"""SELECT f.order_id, d.date_day, p.product_name AS product, v.device_type AS device,
-                      {CHANNEL} AS channel,
+    """One row per order item, already joined to its date, time, product, device, channel and source."""
+    df = q(f"""SELECT f.order_id, d.date_day, f.order_time_key, p.product_name AS product, v.device_type AS device,
+                      {CHANNEL} AS channel, {SOURCE} AS source,
                       CAST(f.price_usd AS DOUBLE) AS gross, CAST(f.refund_amount_usd AS DOUBLE) AS refund,
                       CAST(f.net_revenue_usd AS DOUBLE) AS net, CAST(f.gross_margin_usd AS DOUBLE) AS margin
                FROM main_dwh.fact_order_items f
@@ -231,17 +332,20 @@ def items():
                LEFT JOIN ods.orders o USING (order_id)
                LEFT JOIN ods.website_sessions s ON o.website_session_id = s.website_session_id""")
     df["date_day"] = pd.to_datetime(df["date_day"]).dt.date
-    df["status"] = df["refund"].gt(0).map({True: "Refunded", False: "Kept"})
+    df["status"] = np.where(df["refund"] > 0, "Refunded", "Kept")
+    df["hour"] = (df["order_time_key"].fillna(0) // 100).astype(int)
+    df["weekday"] = pd.to_datetime(df["date_day"]).dt.dayofweek
+    df["year"] = pd.to_datetime(df["date_day"]).dt.year
     return df
 
 
 @st.cache_data(ttl=60)
 def sessions_daily():
-    """Sessions, orders and order revenue per day and channel (for conversion and revenue per session)."""
-    df = q(f"""SELECT CAST(s.created_at AS DATE) AS day, {CHANNEL} AS channel, COUNT(*) AS sessions,
-                      COUNT(o.order_id) AS orders, COALESCE(SUM(o.price_usd), 0) AS revenue
+    """Sessions, orders and order revenue per day, channel and source (for funnels and conversion)."""
+    df = q(f"""SELECT CAST(s.created_at AS DATE) AS day, {CHANNEL} AS channel, {SOURCE} AS source,
+                      COUNT(*) AS sessions, COUNT(o.order_id) AS orders, COALESCE(SUM(o.price_usd), 0) AS revenue
                FROM ods.website_sessions s LEFT JOIN ods.orders o USING (website_session_id)
-               GROUP BY 1, 2""")
+               GROUP BY 1, 2, 3""")
     df["day"] = pd.to_datetime(df["day"]).dt.date
     return df
 
@@ -252,9 +356,10 @@ PRODUCTS = sorted(data["product"].unique())
 DEVICES = sorted(data["device"].unique())
 CHANNELS = sorted(data["channel"].unique())
 STATUSES = ["Kept", "Refunded"]
+YEARS = sorted(data["year"].unique().tolist())
 
 
-# ---------- filters (sidebar) ----------
+# ---------- filters ----------
 def reset_filters():
     st.session_state.update(date_from=FIRST, date_to=LAST, f_product=PRODUCTS, f_device=DEVICES,
                             f_channel=CHANNELS, f_status=STATUSES, quick="All")
@@ -262,328 +367,611 @@ def reset_filters():
 
 def quick_range(name):
     start = {
-        "30D": LAST - timedelta(days=29),
-        "90D": LAST - timedelta(days=89),
-        "QTD": date(LAST.year, 3 * ((LAST.month - 1) // 3) + 1, 1),
-        "YTD": date(LAST.year, 1, 1),
-        "12M": LAST - timedelta(days=364),
-        "All": FIRST,
+        "30D": LAST - timedelta(days=29), "90D": LAST - timedelta(days=89),
+        "QTD": date(LAST.year, 3 * ((LAST.month - 1) // 3) + 1, 1), "YTD": date(LAST.year, 1, 1),
+        "12M": LAST - timedelta(days=364), "All": FIRST,
     }[name]
     st.session_state.update(date_from=max(start, FIRST), date_to=LAST, quick=name)
+
+
+def toggle_theme():
+    st.session_state.theme = "light" if DARK else "dark"
 
 
 if "date_from" not in st.session_state:
     reset_filters()
 
 with st.sidebar:
-    st.markdown("### 🧸 Filters")
-    st.button("↺  Reset all filters", on_click=reset_filters, width="stretch")
-    st.markdown('<div class="side-h">Date range</div>', unsafe_allow_html=True)
+    st.markdown(f"""<div class="side-brand"><div class="logo">🧸</div><div><b>Toy Store</b>
+    <span>{'Live warehouse' if LIVE else 'Online snapshot'}</span></div></div>""", unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    c1.button("☀️ Light" if DARK else "🌙 Dark", on_click=toggle_theme, width="stretch")
+    c2.button("↺ Reset", on_click=reset_filters, width="stretch", help="Reset all filters")
+    st.markdown('<span class="side-h">📅 Date range</span>', unsafe_allow_html=True)
     st.date_input("From", key="date_from", min_value=FIRST, max_value=LAST)
     st.date_input("To", key="date_to", min_value=FIRST, max_value=LAST)
-    st.caption(f"Data covers {FIRST:%d %b %Y} to {LAST:%d %b %Y}. Quick ranges count back from the last day.")
-    st.markdown('<div class="side-h">Product</div>', unsafe_allow_html=True)
+    st.caption(f"Data covers {FIRST:%d %b %Y} – {LAST:%d %b %Y}.")
+    st.markdown('<span class="side-h">🧸 Product</span>', unsafe_allow_html=True)
     st.multiselect("Product", PRODUCTS, key="f_product", label_visibility="collapsed")
-    st.markdown('<div class="side-h">Device</div>', unsafe_allow_html=True)
+    st.markdown('<span class="side-h">💻 Device</span>', unsafe_allow_html=True)
     st.multiselect("Device", DEVICES, key="f_device", label_visibility="collapsed")
-    st.markdown('<div class="side-h">Traffic channel</div>', unsafe_allow_html=True)
+    st.markdown('<span class="side-h">📣 Traffic channel</span>', unsafe_allow_html=True)
     st.multiselect("Channel", CHANNELS, key="f_channel", label_visibility="collapsed")
-    st.markdown('<div class="side-h">Item status</div>', unsafe_allow_html=True)
+    st.markdown('<span class="side-h">↩ Item status</span>', unsafe_allow_html=True)
     st.multiselect("Status", STATUSES, key="f_status", label_visibility="collapsed")
     st.caption("An empty box means all values.")
+    if creds:
+        st.markdown('<span class="side-h">👤 Account</span>', unsafe_allow_html=True)
+        st.caption(f"Signed in as **{st.session_state.get('user', creds[0])}**")
+        if st.button("Sign out", width="stretch"):
+            st.session_state["signed_in"] = False
+            st.rerun()
 
-d_from, d_to = st.session_state.date_from, st.session_state.date_to
-if d_from > d_to:
-    d_from, d_to = d_to, d_from
+d_from, d_to = sorted([st.session_state.date_from, st.session_state.date_to])
 pick = {k: (st.session_state[k] or opts) for k, opts in
         [("f_product", PRODUCTS), ("f_device", DEVICES), ("f_channel", CHANNELS), ("f_status", STATUSES)]}
 
-f = data[(data.date_day >= d_from) & (data.date_day <= d_to)
-         & data["product"].isin(pick["f_product"]) & data["device"].isin(pick["f_device"])
-         & data["channel"].isin(pick["f_channel"]) & data["status"].isin(pick["f_status"])]
-s = sessions_daily()
-s = s[(s.day >= d_from) & (s.day <= d_to) & s["channel"].isin(pick["f_channel"])]
+
+def apply_filters(df, start, end):
+    return df[(df.date_day >= start) & (df.date_day <= end)
+              & df["product"].isin(pick["f_product"]) & df["device"].isin(pick["f_device"])
+              & df["channel"].isin(pick["f_channel"]) & df["status"].isin(pick["f_status"])]
 
 
-# ---------- numbers ----------
+f = apply_filters(data, d_from, d_to)
+S_ALL = sessions_daily()
+s = S_ALL[(S_ALL.day >= d_from) & (S_ALL.day <= d_to) & S_ALL["channel"].isin(pick["f_channel"])]
+
+
+# ---------- helpers ----------
 def kpis(df):
     orders = df["order_id"].nunique()
     gross, refund, net, margin = df.gross.sum(), df.refund.sum(), df.net.sum(), df.margin.sum()
     return dict(net=net, orders=orders, items=len(df), aov=(gross / orders if orders else 0),
                 refund_rate=(df.status.eq("Refunded").mean() if len(df) else 0), refund=refund,
-                margin=margin, margin_pct=(margin / gross if gross else 0), gross=gross)
+                margin=margin, margin_pct=(margin / gross if gross else 0), gross=gross,
+                ipo=(len(df) / orders if orders else 0))
 
 
 def monthly(df):
-    m = df.assign(month=pd.to_datetime(df.date_day).dt.to_period("M").dt.to_timestamp())
+    m = df.assign(month=pd.to_datetime(df.date_day).dt.to_period("M").dt.to_timestamp(),
+                  refunded=df.status.eq("Refunded"))
     g = m.groupby("month").agg(net=("net", "sum"), gross=("gross", "sum"), refund=("refund", "sum"),
-                               margin=("margin", "sum"), items=("net", "size"),
-                               orders=("order_id", "nunique"),
-                               refunded=("status", lambda x: (x == "Refunded").sum())).reset_index()
+                               margin=("margin", "sum"), items=("net", "size"), orders=("order_id", "nunique"),
+                               refunded=("refunded", "sum")).reset_index()
     g["aov"] = g.gross / g.orders.where(g.orders > 0)
     g["refund_rate"] = g.refunded / g["items"]
     g["margin_pct"] = g.margin / g.gross.where(g.gross > 0)
     return g.fillna(0)
 
 
-def money(v):
+def money(v, dec=2):
     a = abs(v)
     if a >= 1e6:
-        return f"${v / 1e6:,.2f}M"
+        return f"${v / 1e6:,.{dec}f}M"
     if a >= 1e3:
         return f"${v / 1e3:,.1f}K"
     return f"${v:,.2f}"
 
 
-def spark(values, color, w=240, h=42):
+def spark(values, color, w=240, h=44):
     vals = [float(v) for v in values]
     if len(vals) < 2:
-        return f'<svg width="100%" height="{h}" viewBox="0 0 {w} {h}"></svg>'
+        return f'<svg width="100%" height="{h}"></svg>'
     lo, hi = min(vals), max(vals)
     span = (hi - lo) or 1
-    pts = [(i * w / (len(vals) - 1), h - 4 - (v - lo) / span * (h - 8)) for i, v in enumerate(vals)]
+    pts = [(i * w / (len(vals) - 1), h - 5 - (v - lo) / span * (h - 10)) for i, v in enumerate(vals)]
     line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    area = f"0,{h} " + line + f" {w},{h}"
+    gid = "g" + color.strip("#")
+    lx, ly = pts[-1]
     return (f'<svg width="100%" height="{h}" viewBox="0 0 {w} {h}" preserveAspectRatio="none">'
-            f'<polygon points="{area}" fill="{color}" fill-opacity="0.12"/>'
-            f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="2.2" '
-            f'stroke-linejoin="round" stroke-linecap="round"/></svg>')
+            f'<defs><linearGradient id="{gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="{color}" stop-opacity=".28"/>'
+            f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></linearGradient></defs>'
+            f'<polygon points="0,{h} {line} {w},{h}" fill="url(#{gid})"/>'
+            f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3" fill="{color}"/></svg>')
 
 
-def trend(series):
-    """Last full month against the one before it."""
-    if len(series) < 3:
+def full_months(m):
+    """Drop the last month when the data stops before its end (it would look like a drop)."""
+    if len(m) and LAST < (pd.Timestamp(LAST) + pd.offsets.MonthEnd(0)).date():
+        return m[m.month < pd.Timestamp(LAST.year, LAST.month, 1)]
+    return m
+
+
+def change(series, good_up=True):
+    if len(series) < 2:
         return ""
-    prev, last = float(series.iloc[-3]), float(series.iloc[-2])
+    prev, last = float(series.iloc[-2]), float(series.iloc[-1])
     if not prev:
         return ""
     ch = (last - prev) / abs(prev)
-    return f'<span class="{"up" if ch >= 0 else "down"}">{"▲" if ch >= 0 else "▼"} {abs(ch):.0%} m/m</span>'
+    good = (ch >= 0) == good_up
+    return f'<span class="{"up" if good else "down"}">{"▲" if ch >= 0 else "▼"} {abs(ch):.0%} m/m</span>'
+
+
+def section(kicker, title, desc=""):
+    st.markdown(f'<div class="sec"><div class="k">{kicker}</div><div class="t">{title}</div>'
+                + (f'<div class="d">{desc}</div>' if desc else "") + "</div>", unsafe_allow_html=True)
+
+
+def style(fig, height=340, title=None):
+    fig.update_layout(height=height, margin=dict(t=54 if title else 16, b=30, l=10, r=10),
+                      paper_bgcolor=T["card"], plot_bgcolor=T["card"],
+                      title=dict(text=title, x=0.01, xanchor="left"),
+                      font=dict(family="Inter, Arial, sans-serif", color=T["muted"], size=12),
+                      title_font=dict(family="Space Grotesk, Arial, sans-serif", size=17, color=T["text"]),
+                      legend=dict(orientation="h", y=1.1, x=1, xanchor="right", title_text="", bgcolor="rgba(0,0,0,0)"),
+                      hoverlabel=dict(bgcolor=T["card"], font_color=T["text"], bordercolor=T["line"]),
+                      colorway=SERIES)
+    fig.update_xaxes(showgrid=False, linecolor=T["line"], automargin=True)
+    fig.update_yaxes(gridcolor=T["grid"], zerolinecolor=T["grid"], automargin=True)
+    return fig
+
+
+def chart(fig):
+    st.plotly_chart(fig, width="stretch", theme=None, config={"displaylogo": False})
 
 
 K = kpis(f)
-M = monthly(f) if len(f) else pd.DataFrame(columns=["month", "net", "orders", "items", "aov", "refund_rate",
-                                                     "refund", "margin", "margin_pct", "gross"])
+M = monthly(f) if len(f) else pd.DataFrame()
+MF = full_months(M) if len(M) else M
+
+if LIVE:
+    source_txt = "live DuckDB warehouse"
+else:
+    snap = SNAPSHOT / "snapshot.json"
+    source_txt = f"snapshot taken {json.loads(snap.read_text()).get('taken_at', '')}" if snap.exists() else "snapshot"
+
+
+# ---------- report ----------
+def report_html():
+    def by(col):
+        return (f.groupby(col).agg(items=("net", "size"), orders=("order_id", "nunique"),
+                                   net_revenue=("net", "sum"), refunds=("refund", "sum"))
+                .sort_values("net_revenue", ascending=False).round(2).reset_index())
+    mm = M[["month", "orders", "items", "net", "refund", "margin"]].copy()
+    mm["month"] = pd.to_datetime(mm["month"]).dt.strftime("%Y-%m")
+    boxes = "".join(f'<div class="c"><span>{a}</span><b>{b}</b></div>' for a, b in [
+        ("Net revenue", money(K["net"])), ("Orders", f"{K['orders']:,}"), ("Items sold", f"{K['items']:,}"),
+        ("Average order value", f"${K['aov']:,.2f}"), ("Gross margin", money(K["margin"])),
+        ("Margin %", f"{K['margin_pct']:.1%}"), ("Refund rate", f"{K['refund_rate']:.1%}"),
+        ("Refund amount", money(K["refund"]))])
+    filt = (f"{d_from} to {d_to} · products: {', '.join(pick['f_product'])} · devices: {', '.join(pick['f_device'])}"
+            f" · channels: {', '.join(pick['f_channel'])} · status: {', '.join(pick['f_status'])}")
+
+    def tbl(df):
+        return df.to_html(index=False, border=0, float_format=lambda v: f"{v:,.2f}")
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Toy Store sales report</title>
+<style>body{{font-family:Inter,Arial,sans-serif;color:#14213D;max-width:980px;margin:0 auto;padding:0 24px 40px;background:#F3F1EB}}
+.hd{{background:linear-gradient(120deg,#14213D,#183A55 55%,#1F7A70);color:#fff;padding:28px;border-radius:0 0 20px 20px}}
+.hd h1{{margin:0;font-size:28px}} .hd p{{margin:6px 0 0;color:#C8DCE0;font-size:13px}}
+.g{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0}}
+.c{{background:#fff;border-radius:14px;padding:14px;border-top:4px solid #1F7A70}}
+.c span{{font-size:12px;color:#5E6778;text-transform:uppercase;letter-spacing:.08em}}
+.c b{{display:block;font-size:22px;margin-top:4px}} h2{{color:#1F7A70;margin-top:30px}}
+table{{border-collapse:collapse;width:100%;font-size:14px;background:#fff}}
+th,td{{text-align:left;padding:8px 12px;border-bottom:1px solid #E3DFD5}} th{{background:#14213D;color:#fff}}
+.f{{color:#5E6778;font-size:12px}} @media print{{body{{background:#fff}}}}</style></head><body>
+<div class="hd"><h1>🧸 Toy Store Data Platform · sales report</h1>
+<p>Generated {datetime.now():%Y-%m-%d %H:%M} · data: {source_txt}</p><p>Filters: {filt}</p></div>
+<div class="g">{boxes}</div>
+<h2>By product</h2>{tbl(by('product'))}<h2>By traffic channel</h2>{tbl(by('channel'))}
+<h2>By device</h2>{tbl(by('device'))}<h2>By month</h2>{tbl(mm)}
+<p class="f">DEPI Data Engineering track · {TEAM}</p></body></html>"""
 
 
 # ---------- header ----------
-def toggle_theme():
-    st.session_state.theme = "dark" if st.session_state.theme == "light" else "light"
-
-
-def report_html():
-    by = lambda col: (f.groupby(col).agg(items=("net", "size"), orders=("order_id", "nunique"),
-                                          net_revenue=("net", "sum"), refunds=("refund", "sum"))
-                      .sort_values("net_revenue", ascending=False).round(2).reset_index())
-    mm = M[["month", "orders", "items", "net", "refund", "margin"]].copy()
-    mm["month"] = pd.to_datetime(mm["month"]).dt.strftime("%Y-%m")
-    rows = "".join(f"<tr><td>{a}</td><td>{b}</td></tr>" for a, b in [
-        ("Net revenue", money(K["net"])), ("Orders", f"{K['orders']:,}"), ("Items sold", f"{K['items']:,}"),
-        ("Average order value", f"${K['aov']:,.2f}"), ("Refund rate", f"{K['refund_rate']:.1%}"),
-        ("Refund amount", money(K["refund"])), ("Gross margin", money(K["margin"])),
-        ("Margin %", f"{K['margin_pct']:.1%}")])
-    filt = (f"{d_from} to {d_to} · products: {', '.join(pick['f_product'])} · devices: "
-            f"{', '.join(pick['f_device'])} · channels: {', '.join(pick['f_channel'])} · status: "
-            f"{', '.join(pick['f_status'])}")
-    tbl = lambda df: df.to_html(index=False, border=0, float_format=lambda v: f"{v:,.2f}")
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Toy Store report</title>
-<style>body{{font-family:Inter,Arial,sans-serif;color:#14213D;max-width:960px;margin:32px auto;padding:0 20px}}
-h1{{border-bottom:5px solid #E9A23B;padding-bottom:8px}} h2{{color:#1F7A70;margin-top:32px}}
-table{{border-collapse:collapse;width:100%;font-size:14px}} th,td{{text-align:left;padding:6px 10px;border-bottom:1px solid #E4E1D8}}
-th{{background:#14213D;color:#fff}} .f{{color:#5B6474;font-size:13px}}</style></head><body>
-<h1>Toy Store Data Platform · sales report</h1>
-<p class="f">Generated {datetime.now():%Y-%m-%d %H:%M} · data: {source} · filters: {filt}</p>
-<h2>Key numbers</h2><table>{rows}</table>
-<h2>By product</h2>{tbl(by('product'))}
-<h2>By traffic channel</h2>{tbl(by('channel'))}
-<h2>By device</h2>{tbl(by('device'))}
-<h2>By month</h2>{tbl(mm)}
-<p class="f">DEPI Data Engineering track · Seif · Mohamed · Nourhan · Kerlos · Mohamed · Adel</p></body></html>"""
-
-
-if LIVE:
-    source = "live DuckDB warehouse"
-else:
-    snap = SNAPSHOT / "snapshot.json"
-    source = f"snapshot taken {json.loads(snap.read_text()).get('taken_at', '')}" if snap.exists() else "snapshot"
-
-head_l, head_r = st.columns([1.6, 1])
-with head_l:
-    st.markdown("""<div class="band"><p class="t">🧸 Toy Store Data Platform</p>
-    <p class="s">Sales dashboard · star schema built by dbt on DuckDB</p></div>""", unsafe_allow_html=True)
-with head_r:
-    b = st.columns([1, 1.3, 1] if creds else [1, 1.3])
-    b[0].button("🌙  Dark" if st.session_state.theme == "light" else "☀️  Light", on_click=toggle_theme,
-                width="stretch")
-    b[1].download_button("⬇  Download report", report_html(), file_name=f"toystore_report_{d_from}_{d_to}.html",
-                         mime="text/html", width="stretch")
-    if creds and b[2].button("Sign out", width="stretch"):
-        st.session_state["signed_in"] = False
-        st.rerun()
-    lk = st.columns(len(LINKS))
-    for col, (label, url) in zip(lk, LINKS.items()):
-        col.link_button(label, url, width="stretch")
-
-# last load strip
-last = q("""SELECT run_id, load_type, MAX(logged_at) logged_at, SUM(rows_loaded) rows_loaded,
-                   MAX(watermark_after) watermark
+last = q("""SELECT run_id, load_type, MAX(logged_at) logged_at, SUM(rows_loaded) rows_loaded, MAX(watermark_after) watermark
             FROM ops.load_log GROUP BY 1, 2 ORDER BY logged_at DESC LIMIT 1""")
 runs = int(q("SELECT COUNT(DISTINCT run_id) n FROM ops.load_log")["n"].iloc[0])
+pills = ""
 if len(last):
     r = last.iloc[0]
     ago = datetime.now() - pd.Timestamp(r.logged_at).to_pydatetime()
     ago_txt = (f"{int(ago.total_seconds() // 60)} min ago" if ago < timedelta(hours=1)
-               else f"{int(ago.total_seconds() // 3600)} h ago" if ago < timedelta(days=2)
-               else f"{ago.days} days ago")
-    st.markdown(f"""<div class="strip"><span><span class="dot"></span><b>{'Live warehouse' if LIVE else 'Snapshot'}</b>
-    · last load <b>{r.load_type}</b> · {int(r.rows_loaded):,} rows · {pd.Timestamp(r.logged_at):%d %b %Y %H:%M}
-    ({ago_txt}) · {runs} run(s) so far · watermark {pd.Timestamp(r.watermark):%d %b %Y}</span>
-    <span class="r">Loaded by Airflow from Kafka · checked by dq.reconciliation</span></div>""",
-                unsafe_allow_html=True)
+               else f"{int(ago.total_seconds() // 3600)} h ago" if ago < timedelta(days=2) else f"{ago.days} days ago")
+    pills = (f'<span class="pill"><span class="live"></span><b>{"Live" if LIVE else "Snapshot"}</b> · {source_txt}</span>'
+             f'<span class="pill">Last load <b>{r.load_type}</b> · {int(r.rows_loaded):,} rows · {ago_txt}</span>'
+             f'<span class="pill"><b>{runs}</b> run(s) · watermark {pd.Timestamp(r.watermark):%d %b %Y}</span>'
+             f'<span class="pill">Airflow → Kafka → dbt → DuckDB</span>')
 
-# quick ranges + active chips
-qr = st.columns([1, 1, 1, 1, 1, 1, 4])
+h1, h2 = st.columns([2.3, 1])
+with h1:
+    hello = f"Hi {st.session_state['user'].split()[0]} · " if st.session_state.get("user") else ""
+    st.markdown(f"""<div class="hero"><div class="k">{hello}DEPI · Data Engineering track</div>
+    <div class="t">Toy Store Data Platform</div>
+    <p class="s">Sales, the paths people take to a purchase, and the health of the pipeline that feeds them,
+    from a star schema built by dbt on DuckDB.</p><div class="pills">{pills}</div></div>""", unsafe_allow_html=True)
+with h2:
+    st.download_button("⬇  Download report (HTML)", report_html(), file_name=f"toystore_report_{d_from}_{d_to}.html",
+                       mime="text/html", width="stretch", type="primary")
+    st.download_button("⬇  Filtered order items (CSV)",
+                       f.drop(columns=["order_time_key", "weekday", "year"]).to_csv(index=False),
+                       file_name="order_items_filtered.csv", mime="text/csv", width="stretch")
+    links_row(short=True)
+
+st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+qr = st.columns([1, 1, 1, 1, 1, 1, 5])
 for col, name in zip(qr, ["30D", "90D", "QTD", "YTD", "12M", "All"]):
-    label = f"● {name}" if st.session_state.get("quick") == name else name
-    col.button(label, key=f"q_{name}", on_click=quick_range, args=(name,), width="stretch")
+    col.button(name, key=f"q_{name}", on_click=quick_range, args=(name,), width="stretch",
+               type="primary" if st.session_state.get("quick") == name else "secondary")
 with qr[-1]:
     def chip(sel, opts, icon):
         return f'<span class="chip">{icon} {"All" if set(sel) == set(opts) else ", ".join(sel)}</span>'
     st.markdown(f"""<div class="chips"><span class="lbl">ACTIVE</span>
     <span class="chip">📅 {d_from:%d %b %Y} → {d_to:%d %b %Y}</span>
     {chip(pick['f_product'], PRODUCTS, '🧸')}{chip(pick['f_device'], DEVICES, '💻')}
-    {chip(pick['f_channel'], CHANNELS, '📣')}{chip(pick['f_status'], STATUSES, '↩')}</div>""",
-                unsafe_allow_html=True)
+    {chip(pick['f_channel'], CHANNELS, '📣')}{chip(pick['f_status'], STATUSES, '↩')}</div>""", unsafe_allow_html=True)
 
 if f.empty:
-    st.warning("No order items match these filters. Widen the date range or press Reset all filters.")
+    st.warning("No order items match these filters. Widen the date range or press ↺ Reset in the sidebar.")
     st.stop()
 
-# KPI cards
 cards = [
-    ("Net revenue", money(K["net"]), "after refunds", "net", TEAL),
-    ("Orders", f"{K['orders']:,}", f"{K['items'] / K['orders']:.2f} items / order", "orders", SKY),
-    ("Items sold", f"{K['items']:,}", "order lines", "items", VIOLET),
-    ("Average order value", f"${K['aov']:,.2f}", "gross / orders", "aov", AMBER),
-    ("Gross margin", money(K["margin"]), "price minus cost", "margin", TEAL),
-    ("Margin %", f"{K['margin_pct']:.1%}", "of gross revenue", "margin_pct", SKY),
-    ("Refund rate", f"{K['refund_rate']:.1%}", "items refunded", "refund_rate", CORAL),
-    ("Refund amount", money(K["refund"]), "money returned", "refund", AMBER),
+    ("Net revenue", "💰", money(K["net"]), "after refunds", "net", TEAL, True),
+    ("Orders", "📦", f"{K['orders']:,}", f"{K['ipo']:.2f} items / order", "orders", SKY, True),
+    ("Items sold", "🧸", f"{K['items']:,}", "order lines", "items", VIOLET, True),
+    ("Avg order value", "🧾", f"${K['aov']:,.2f}", "gross / orders", "aov", AMBER, True),
+    ("Gross margin", "📈", money(K["margin"]), "price minus cost", "margin", TEAL, True),
+    ("Margin %", "🎯", f"{K['margin_pct']:.1%}", "of gross revenue", "margin_pct", SKY, True),
+    ("Refund rate", "↩️", f"{K['refund_rate']:.1%}", "items refunded", "refund_rate", CORAL, False),
+    ("Refund amount", "💸", money(K["refund"]), "money returned", "refund", AMBER, False),
 ]
-html = "".join(f"""<div class="kcard" style="--c:{c}"><div class="h">{h}</div><div class="v">{v}</div>
-<div class="f"><span>{sub}</span>{trend(M[col]) if len(M) else ''}</div>{spark(M[col].tolist() if len(M) else [], c)}</div>"""
-               for h, v, sub, col, c in cards)
+html = "".join(f"""<div class="kcard" style="--c:{c}"><div class="top"><div class="h">{h}</div><div class="ic">{ic}</div></div>
+<div class="v">{v}</div><div class="f"><span>{sub}</span>{change(MF[col], up) if len(MF) else ''}</div>
+{spark(MF[col].tolist() if len(MF) else [], c)}</div>""" for h, ic, v, sub, col, c, up in cards)
 st.markdown(f'<div class="kgrid">{html}</div>', unsafe_allow_html=True)
 
+tabs = st.tabs(["📊 Overview", "🧸 Products", "📣 Channels", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer", "🛡️ Pipeline"])
 
-# ---------- charts ----------
-def style(fig, height=340, title=None):
-    fig.update_layout(height=height, margin=dict(t=56 if title else 20, b=30, l=10, r=10),
-                      paper_bgcolor=T["card"], plot_bgcolor=T["card"], title=dict(text=title, x=0.01, xanchor="left"),
-                      font=dict(family="Inter, Arial, sans-serif", color=T["muted"]),
-                      title_font=dict(family="Space Grotesk, Arial, sans-serif", size=17, color=T["text"]),
-                      legend=dict(orientation="h", y=1.08, x=1, xanchor="right", title_text=""),
-                      hoverlabel=dict(bgcolor=T["card"], font_color=T["text"]))
-    fig.update_xaxes(showgrid=False, linecolor=T["line"])
-    fig.update_yaxes(gridcolor=T["grid"], zerolinecolor=T["grid"], automargin=True)
-    fig.update_xaxes(automargin=True)
-    return fig
+# ======================= Overview =======================
+with tabs[0]:
+    ins = []
+    if len(MF):
+        best = MF.loc[MF.net.idxmax()]
+        ins.append(("🏆", "Best month", f"<b>{pd.Timestamp(best.month):%B %Y}</b> brought {money(best.net)} from "
+                                         f"{int(best.orders):,} orders."))
+    pr = f.groupby("product").net.sum().sort_values(ascending=False)
+    ins.append(("🧸", "Top product", f"<b>{pr.index[0]}</b> makes {pr.iloc[0] / pr.sum():.0%} of net revenue."))
+    chv = s.groupby("channel").agg(se=("sessions", "sum"), o=("orders", "sum"))
+    if len(chv) and chv.se.sum():
+        chv["cv"] = chv.o / chv.se
+        ins.append(("📣", "Best converting channel", f"<b>{chv.cv.idxmax()}</b> turns {chv.cv.max():.1%} of sessions "
+                                                      f"into orders (all channels: {chv.o.sum() / chv.se.sum():.1%})."))
+    if len(MF) >= 13 and MF.net.iloc[-13]:
+        yoy = MF.net.iloc[-1] / MF.net.iloc[-13] - 1
+        ins.append(("📈", "Year over year", f"{pd.Timestamp(MF.month.iloc[-1]):%b %Y} is "
+                                            f"<b>{'up' if yoy >= 0 else 'down'} {abs(yoy):.0%}</b> on the same month a year earlier."))
+    else:
+        rr = f.assign(r=f.status.eq("Refunded")).groupby("product").r.mean().sort_values(ascending=False)
+        ins.append(("↩️", "Refund watch", f"<b>{rr.index[0]}</b> has the highest refund rate at {rr.iloc[0]:.1%}."))
+    st.markdown('<div class="igrid">' + "".join(
+        f'<div class="ins"><div class="e">{e}</div><div class="a">{a}</div><div class="b">{b}</div></div>'
+        for e, a, b in ins[:4]) + "</div>", unsafe_allow_html=True)
 
-
-overview, deep, pipeline = st.tabs(["Overview", "Deep dive", "Pipeline health"])
-
-with overview:
+    section("Trend", "Revenue and orders over time",
+            "Bars are net revenue, the line is orders. Add a moving average or a simple forecast.")
+    o1, o2, o3 = st.columns([1, 1, 2.2])
+    show_ma = o1.toggle("3-month moving average", value=True)
+    show_fc = o2.toggle("Forecast next 3 months", value=True)
     fig = go.Figure()
-    fig.add_bar(x=M.month, y=M.net, name="Net revenue ($)", marker_color=TEAL, opacity=0.85)
+    fig.add_bar(x=M.month, y=M.net, name="Net revenue", marker_color=TEAL, opacity=0.88,
+                hovertemplate="%{x|%b %Y}<br>$%{y:,.0f}<extra></extra>")
     fig.add_scatter(x=M.month, y=M.orders, name="Orders", yaxis="y2", mode="lines+markers",
-                    line=dict(color=AMBER, width=3))
+                    line=dict(color=AMBER, width=3, shape="spline"), marker=dict(size=6))
+    if show_ma and len(MF) >= 3:
+        fig.add_scatter(x=MF.month, y=MF.net.rolling(3).mean(), name="3-mo average", mode="lines",
+                        line=dict(color=SKY if DARK else NAVY, width=2, dash="dot"))
+    if show_fc and len(MF) >= 6:
+        hist = MF.tail(12)
+        x = np.arange(len(hist))
+        slope, icpt = np.polyfit(x, hist.net.values, 1)
+        sd = float(np.std(hist.net.values - (slope * x + icpt)))
+        fy = slope * np.arange(len(hist), len(hist) + 3) + icpt
+        fmonths = [pd.Timestamp(MF.month.iloc[-1]) + pd.DateOffset(months=i) for i in (1, 2, 3)]
+        fig.add_scatter(x=fmonths + fmonths[::-1], y=list(fy + 1.96 * sd) + list((fy - 1.96 * sd)[::-1]),
+                        fill="toself", fillcolor="rgba(233,162,59,.16)", line=dict(width=0), name="Likely range", mode="lines",
+                        hoverinfo="skip")
+        fig.add_scatter(x=[MF.month.iloc[-1]] + fmonths, y=[float(MF.net.iloc[-1])] + list(fy), name="Forecast",
+                        mode="lines+markers", line=dict(color=AMBER, width=2.5, dash="dash"),
+                        marker=dict(symbol="diamond", size=8), hovertemplate="%{x|%b %Y}<br>$%{y:,.0f}<extra>forecast</extra>")
+        o3.caption(f"Forecast: a straight line through the last {len(hist)} full months. Next month ≈ **{money(fy[0])}**, "
+                   f"then {money(fy[1])} and {money(fy[2])}. A guide, not a promise.")
     fig.update_layout(yaxis=dict(title="Net revenue", tickprefix="$"),
-                      yaxis2=dict(title="Orders", overlaying="y", side="right", showgrid=False, rangemode="tozero"))
-    st.plotly_chart(style(fig, 380, "Monthly net revenue and orders"), width="stretch", theme=None)
+                      yaxis2=dict(title="Orders", overlaying="y", side="right", showgrid=False, rangemode="tozero"),
+                      bargap=0.18)
+    chart(style(fig, 420))
 
-    a, b2 = st.columns([1.4, 1])
+    a, b = st.columns([1.2, 1])
     with a:
-        ch = f.groupby("channel").agg(net=("net", "sum"), orders=("order_id", "nunique")).reset_index()
-        sc = s.groupby("channel").agg(sessions=("sessions", "sum")).reset_index()
-        ch = ch.merge(sc, on="channel", how="left")
-        ch["revenue_per_session"] = ch.net / ch.sessions
-        fig = px.bar(ch.sort_values("net"), x="net", y="channel", orientation="h", text_auto="$.3s",
-                     color_discrete_sequence=[NAVY if st.session_state.theme == "light" else SKY],
-                     hover_data={"orders": ":,", "sessions": ":,", "revenue_per_session": ":$.2f"})
-        fig.update_layout(yaxis_title="", xaxis_title="Net revenue")
-        st.plotly_chart(style(fig, 330, "Revenue by traffic channel"), width="stretch", theme=None)
-    with b2:
-        st_ = f.groupby("status").size().reset_index(name="items")
-        fig = px.pie(st_, names="status", values="items", hole=0.62, color="status",
-                     color_discrete_map={"Kept": TEAL, "Refunded": CORAL})
-        fig.update_traces(textinfo="percent", textfont_color="#FFFFFF")
-        st.plotly_chart(style(fig, 330, "Items kept vs refunded"), width="stretch", theme=None)
+        section("Target", "Revenue target tracker", "Pick a year and a goal; the gauge shows how far that year got.")
+        t1, t2 = st.columns(2)
+        ty = t1.selectbox("Year", YEARS[::-1], key="target_year")
+        # default goal: the same stretch of the year before, plus 25%
+        same = data.year == ty - 1
+        if ty == LAST.year:
+            same &= pd.to_datetime(data.date_day).dt.dayofyear <= pd.Timestamp(LAST).dayofyear
+        prev_year = float(data.loc[same, "net"].sum())
+        default_target = float(max(round(prev_year * 1.25 / 10_000) * 10_000, 10_000) if prev_year else 500_000)
+        target = t2.number_input("Target net revenue ($)", min_value=10_000.0, value=default_target, step=10_000.0,
+                                 format="%.0f", key=f"target_{ty}")
+        got = float(data.loc[data.year == ty, "net"].sum())
+        fig = go.Figure(go.Indicator(
+            mode="gauge+number+delta", value=got,
+            number=dict(prefix="$", valueformat=",.0f", font=dict(size=34, color=T["text"])),
+            delta=dict(reference=target, valueformat=",.0f", prefix="$"),
+            gauge=dict(axis=dict(range=[0, max(target, got) * 1.1], tickprefix="$", tickformat=".2s", tickcolor=T["muted"]),
+                       bar=dict(color=TEAL, thickness=0.32), bgcolor=T["grid"], borderwidth=0,
+                       steps=[dict(range=[0, target], color=T["soft"])],
+                       threshold=dict(line=dict(color=AMBER, width=4), thickness=0.85, value=target))))
+        chart(style(fig, 280))
+        st.caption(f"{ty}: {money(got)} of {money(target)} ({got / target:.0%}). Suggested goal: the same "
+                   f"part of {ty - 1} plus 25%."
+                   + (f" The data for {ty} stops on {LAST:%d %b}." if ty == LAST.year else "")
+                   + " Counts every product, device and channel.")
+    with b:
+        section("Mix", "Where the money comes from", "Inner ring: channel. Outer ring: product. Click to zoom.")
+        sb = f.groupby(["channel", "product"]).net.sum().reset_index()
+        fig = px.sunburst(sb, path=["channel", "product"], values="net", color="channel", color_discrete_sequence=SERIES)
+        fig.update_traces(hovertemplate="%{label}<br>$%{value:,.0f}<extra></extra>", insidetextorientation="radial")
+        chart(style(fig, 400))
 
-    a, b2 = st.columns(2)
+# ======================= Products =======================
+with tabs[1]:
+    section("Products", "How each toy performs", "Share, refunds and margin per product, and how the mix moved.")
+    pt = f.assign(refunded=f.status.eq("Refunded")).groupby("product").agg(
+        items=("net", "size"), orders=("order_id", "nunique"), net=("net", "sum"), gross=("gross", "sum"),
+        margin=("margin", "sum"), refunded=("refunded", "sum"), first_sale=("date_day", "min")).reset_index()
+    pt["share"] = pt.net / pt.net.sum()
+    pt["refund_rate"] = pt.refunded / pt["items"]
+    pt["margin_pct"] = pt.margin / pt.gross
+    pt = pt.sort_values("net", ascending=False)
+    st.dataframe(pt[["product", "first_sale", "orders", "items", "net", "share", "margin_pct", "refund_rate"]],
+                 hide_index=True, width="stretch",
+                 column_config={
+                     "product": st.column_config.TextColumn("Product", width="large"),
+                     "first_sale": st.column_config.DateColumn("First sale", format="DD MMM YYYY"),
+                     "orders": st.column_config.NumberColumn("Orders", format="%d"),
+                     "items": st.column_config.NumberColumn("Items", format="%d"),
+                     "net": st.column_config.NumberColumn("Net revenue", format="$%.0f"),
+                     "share": st.column_config.ProgressColumn("Share of revenue", format="percent", min_value=0, max_value=1),
+                     "margin_pct": st.column_config.NumberColumn("Margin %", format="percent"),
+                     "refund_rate": st.column_config.ProgressColumn(
+                         "Refund rate", format="percent", min_value=0, max_value=float(max(pt.refund_rate.max(), 0.01))),
+                 })
+    a, b = st.columns([1.5, 1])
     with a:
-        p = f.groupby("product").agg(net=("net", "sum"), refund=("refund", "sum")).reset_index()
-        fig = px.bar(p.sort_values("net"), x="net", y="product", orientation="h", text_auto="$.3s",
-                     color_discrete_sequence=[TEAL])
-        fig.update_layout(yaxis_title="", xaxis_title="Net revenue")
-        st.plotly_chart(style(fig, 330, "Net revenue by product"), width="stretch", theme=None)
-    with b2:
-        dv = f.groupby("device").agg(orders=("order_id", "nunique")).reset_index()
-        fig = px.pie(dv, names="device", values="orders", hole=0.62, color_discrete_sequence=[SKY, AMBER, VIOLET])
-        fig.update_traces(textinfo="percent+label", textfont_color="#FFFFFF")
-        st.plotly_chart(style(fig, 330, "Orders by device"), width="stretch", theme=None)
+        mix = f.assign(month=pd.to_datetime(f.date_day).dt.to_period("M").dt.to_timestamp()) \
+               .groupby(["month", "product"]).net.sum().reset_index()
+        fig = px.area(mix, x="month", y="net", color="product", groupnorm="percent", color_discrete_sequence=SERIES)
+        fig.update_layout(yaxis_title="Share of net revenue", xaxis_title="", yaxis_ticksuffix="%")
+        chart(style(fig, 380, "Product mix over time"))
+    with b:
+        fig = px.bar(pt.sort_values("refund_rate"), x="refund_rate", y="product", orientation="h",
+                     text_auto=".1%", color_discrete_sequence=[CORAL])
+        fig.update_layout(xaxis_tickformat=".0%", yaxis_title="", xaxis_title="Items refunded")
+        chart(style(fig, 380, "Refund rate by product"))
 
-    sq = s.assign(quarter=pd.to_datetime(s.day).dt.to_period("Q").astype(str)).groupby("quarter") \
-          .agg(sessions=("sessions", "sum"), orders=("orders", "sum"), revenue=("revenue", "sum")).reset_index()
-    sq["conversion"] = sq.orders / sq.sessions
-    sq["revenue_per_session"] = sq.revenue / sq.sessions
-    a, b2 = st.columns(2)
+    section("Bundles", "Products bought together", "Orders with two items: which product was paired with which.")
+    sizes = f.groupby("order_id").order_id.transform("size")
+    multi = f[sizes == 2]
+    if multi.empty:
+        st.info("No two-item orders in the current filters.")
+    else:
+        pairs = multi.sort_values(["order_id", "product"]).groupby("order_id")["product"].agg(list)
+        pc = pd.DataFrame(pairs.tolist(), columns=["a", "b"]).value_counts().reset_index(name="orders")
+        mat = pc.pivot_table(index="a", columns="b", values="orders", aggfunc="sum").fillna(0)
+        a, b = st.columns([1.4, 1])
+        with a:
+            fig = px.imshow(mat, text_auto=True, aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, TEAL]])
+            fig.update_layout(xaxis_title="", yaxis_title="", coloraxis_showscale=False)
+            chart(style(fig, 360, "Two-item orders by product pair"))
+        with b:
+            n_orders = f.order_id.nunique()
+            m_orders = multi.order_id.nunique()
+            st.metric("Orders with two items", f"{m_orders:,}", f"{m_orders / n_orders:.1%} of orders", delta_color="off")
+            topp = pc.sort_values("orders", ascending=False).iloc[0]
+            st.metric("Most common pair", f"{int(topp.orders):,} orders", f"{topp.a} + {topp.b}", delta_color="off")
+            aov_multi = multi.groupby("order_id").gross.sum().mean()
+            aov_single = f[sizes == 1].groupby("order_id").gross.sum().mean()
+            st.metric("Order value with two items", f"${aov_multi:,.2f}", f"one item: ${aov_single:,.2f}",
+                      delta_color="off")
+
+# ======================= Channels =======================
+with tabs[2]:
+    section("Channels", "From visit to order", "Sessions follow the date and channel filters only, since a session "
+            "has no product or device in this data.")
+    sc = s.groupby("channel").agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
+                                  revenue=("revenue", "sum")).reset_index()
+    a, b = st.columns([1, 1.3])
     with a:
-        fig = px.bar(sq, x="quarter", y="conversion", color_discrete_sequence=[SKY])
-        fig.update_layout(yaxis_tickformat=".1%", xaxis_title="", yaxis_title="Orders / sessions")
-        st.plotly_chart(style(fig, 320, "Session-to-order conversion by quarter"), width="stretch", theme=None)
-    with b2:
-        fig = px.line(sq, x="quarter", y="revenue_per_session", markers=True, color_discrete_sequence=[AMBER])
-        fig.update_layout(yaxis_tickprefix="$", xaxis_title="", yaxis_title="Revenue / session")
-        st.plotly_chart(style(fig, 320, "Revenue per session by quarter"), width="stretch", theme=None)
-    st.caption("Conversion and revenue per session use all website sessions in the date range and channels "
-               "picked; product, device and status filters don't apply to them, since a session has no product.")
+        tot = sc.sum(numeric_only=True)
+        o_in = f.order_id.nunique()
+        o_ref = f.loc[f.status == "Refunded", "order_id"].nunique()
+        fig = go.Figure(go.Funnel(
+            y=["Sessions", "Orders", "Orders with no refund"], x=[tot.sessions, tot.orders, max(tot.orders - o_ref, 0)],
+            textinfo="value+percent initial", marker=dict(color=[SKY, TEAL, AMBER]),
+            connector=dict(line=dict(color=T["line"]))))
+        chart(style(fig, 380, "Funnel"))
+        st.caption(f"Orders in the funnel count every product and device; {o_in:,} of them match all your filters.")
+    with b:
+        sc["conversion"] = sc.orders / sc.sessions
+        sc["rev_per_session"] = sc.revenue / sc.sessions
+        fig = px.scatter(sc, x="conversion", y="rev_per_session", size="sessions", color="channel", text="channel",
+                         size_max=64, color_discrete_sequence=SERIES,
+                         hover_data={"sessions": ":,", "orders": ":,", "revenue": ":$,.0f"})
+        fig.update_traces(textposition="top center")
+        fig.update_layout(xaxis_tickformat=".1%", yaxis_tickprefix="$", xaxis_title="Conversion (orders / sessions)",
+                          yaxis_title="Revenue per session", showlegend=False)
+        chart(style(fig, 380, "Channels: size, conversion and value per visit"))
 
-with deep:
-    ctl, chart = st.columns([1, 3])
-    with ctl:
-        st.markdown("#### Slice controls")
-        metric = st.radio("Metric", ["Net revenue", "Orders", "Items sold", "Refund amount", "Gross margin"])
-        grain = st.radio("Grain", ["Day", "Week", "Month"], index=1, horizontal=True)
-        split = st.selectbox("Split by", ["Nothing", "Product", "Device", "Channel", "Status"])
-    agg = {"Net revenue": ("net", "sum"), "Orders": ("order_id", "nunique"), "Items sold": ("net", "size"),
-           "Refund amount": ("refund", "sum"), "Gross margin": ("margin", "sum")}[metric]
-    freq = {"Day": "D", "Week": "W-MON", "Month": "M"}[grain]
-    dd = f.assign(period=pd.to_datetime(f.date_day).dt.to_period(freq).dt.start_time)
-    keys = ["period"] + ([split.lower()] if split != "Nothing" else [])
-    sl = dd.groupby(keys).agg(value=agg).reset_index().rename(columns={"value": metric})
-    with chart:
-        if split == "Nothing":
-            fig = px.area(sl, x="period", y=metric, color_discrete_sequence=[TEAL])
-        else:
-            fig = px.line(sl, x="period", y=metric, color=split.lower(), color_discrete_sequence=SERIES)
-        if metric in ("Net revenue", "Refund amount", "Gross margin"):
+    src = s.groupby(["channel", "source"]).agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
+                                               revenue=("revenue", "sum")).reset_index()
+    src["conversion"] = src.orders / src.sessions
+    src["rev_per_session"] = src.revenue / src.sessions
+    st.dataframe(src.sort_values("revenue", ascending=False), hide_index=True, width="stretch", column_config={
+        "channel": "Channel", "source": "Source",
+        "sessions": st.column_config.NumberColumn("Sessions", format="%d"),
+        "orders": st.column_config.NumberColumn("Orders", format="%d"),
+        "revenue": st.column_config.NumberColumn("Order revenue", format="$%.0f"),
+        "conversion": st.column_config.ProgressColumn("Conversion", format="percent", min_value=0,
+                                                      max_value=float(max(src.conversion.max(), 0.01))),
+        "rev_per_session": st.column_config.NumberColumn("Revenue / session", format="$%.2f")})
+
+    a, b = st.columns([1.4, 1])
+    with a:
+        cm = s.assign(month=pd.to_datetime(s.day).dt.to_period("M").dt.to_timestamp()) \
+              .groupby(["month", "channel"]).agg(se=("sessions", "sum"), o=("orders", "sum")).reset_index()
+        cm["conversion"] = cm.o / cm.se
+        fig = px.line(cm, x="month", y="conversion", color="channel", color_discrete_sequence=SERIES)
+        fig.update_layout(yaxis_tickformat=".1%", xaxis_title="", yaxis_title="Conversion")
+        chart(style(fig, 360, "Conversion by channel, month by month"))
+    with b:
+        cd = f.pivot_table(index="channel", columns="device", values="net", aggfunc="sum").fillna(0)
+        fig = px.imshow(cd, text_auto="$.3s", aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, SKY]])
+        fig.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="")
+        chart(style(fig, 360, "Net revenue: channel × device"))
+
+# ======================= Time patterns =======================
+with tabs[3]:
+    section("When", "When people buy", "Order times use the store's own clock.")
+    a, b = st.columns([1.6, 1])
+    with a:
+        hm = f.groupby(["weekday", "hour"]).order_id.nunique().unstack(fill_value=0)
+        hm = hm.reindex(index=range(7), columns=range(24), fill_value=0)
+        hm.index = WEEKDAYS
+        fig = px.imshow(hm, aspect="auto", color_continuous_scale=[[0, T["soft"]], [0.5, TEAL], [1, AMBER]],
+                        labels=dict(x="Hour of day", y="", color="Orders"))
+        fig.update_xaxes(dtick=2)
+        chart(style(fig, 360, "Orders by weekday and hour"))
+    with b:
+        hr = f.groupby("hour").order_id.nunique().reindex(range(24), fill_value=0).reset_index(name="orders")
+        peak = int(hr.loc[hr.orders.idxmax(), "hour"])
+        fig = px.bar(hr, x="hour", y="orders", color_discrete_sequence=[TEAL])
+        fig.add_vline(x=peak, line_dash="dot", line_color=AMBER)
+        fig.update_layout(xaxis_title="Hour", yaxis_title="Orders", xaxis_dtick=3)
+        chart(style(fig, 360, f"Busiest hour: {peak}:00–{peak + 1}:00"))
+
+    wd = f.groupby("weekday").agg(orders=("order_id", "nunique"), net=("net", "sum")).reindex(range(7), fill_value=0)
+    wd.index = WEEKDAYS
+    a, b = st.columns([1, 1.6])
+    with a:
+        fig = px.bar(wd.reset_index(names="day"), x="day", y="net", color_discrete_sequence=[SKY], text_auto="$.3s")
+        fig.update_traces(textangle=0, textposition="outside", cliponaxis=False)
+        fig.update_layout(xaxis_title="", yaxis_title="Net revenue", yaxis_tickprefix="$")
+        chart(style(fig, 360, "Revenue by weekday"))
+    with b:
+        cy = st.selectbox("Calendar year", sorted(f.year.unique().tolist())[::-1], key="cal_year")
+        dd = f[f.year == cy].groupby("date_day").net.sum()
+        start = pd.Timestamp(f"{cy}-01-01")
+        cal = pd.DataFrame({"day": pd.date_range(start, f"{cy}-12-31")})
+        cal["net"] = cal.day.dt.date.map(dd).fillna(0)
+        cal["week"] = ((cal.day - start).dt.days + start.dayofweek) // 7
+        cal["wd"] = cal.day.dt.dayofweek
+        grid = cal.pivot(index="wd", columns="week", values="net")
+        txt = cal.assign(lbl=cal.day.dt.strftime("%a %d %b")).pivot(index="wd", columns="week", values="lbl")
+        fig = go.Figure(go.Heatmap(z=grid.values, x=grid.columns, y=WEEKDAYS, text=txt.values, xgap=2, ygap=2,
+                                   colorscale=[[0, T["grid"]], [0.01, "#1C3B44" if DARK else "#CDEBE5"], [1, TEAL]],
+                                   hovertemplate="%{text}<br>$%{z:,.0f}<extra></extra>", showscale=False))
+        fig.update_layout(xaxis=dict(showticklabels=False, showgrid=False), yaxis=dict(autorange="reversed", showgrid=False))
+        chart(style(fig, 270, f"Daily net revenue, {cy}"))
+
+# ======================= Compare =======================
+with tabs[4]:
+    section("Compare", "Two years side by side",
+            "Uses the product, device, channel and status filters; the years come from the pickers below.")
+    c1, c2, c3 = st.columns([1, 1, 1.6])
+    ya = c1.selectbox("Year A", YEARS[::-1], index=0, key="cmp_a")
+    yb = c2.selectbox("Year B", YEARS[::-1], index=min(1, len(YEARS) - 1), key="cmp_b")
+    c3.markdown("<div style='height:30px'></div>", unsafe_allow_html=True)
+    same_window = c3.toggle(f"Same days only (1 Jan – {LAST:%d %b} in both years)", value=True,
+                            help="The last year in the data is not complete, so this compares like with like.")
+    fa = apply_filters(data, date(ya, 1, 1), date(ya, 12, 31))
+    fb = apply_filters(data, date(yb, 1, 1), date(yb, 12, 31))
+    if same_window and LAST.year in (ya, yb):
+        cut = (LAST.month, LAST.day)
+        fa = fa[[(d.month, d.day) <= cut for d in fa.date_day]]
+        fb = fb[[(d.month, d.day) <= cut for d in fb.date_day]]
+    ka, kb = kpis(fa), kpis(fb)
+    rows = [("Net revenue", "net", money), ("Orders", "orders", lambda v: f"{v:,}"),
+            ("Items sold", "items", lambda v: f"{v:,}"), ("Avg order value", "aov", lambda v: f"${v:,.2f}"),
+            ("Gross margin", "margin", money), ("Margin %", "margin_pct", lambda v: f"{v:.1%}"),
+            ("Refund rate", "refund_rate", lambda v: f"{v:.1%}"), ("Items / order", "ipo", lambda v: f"{v:.2f}")]
+    grid = st.columns(4)
+    for i, (lab, key, fmt) in enumerate(rows):
+        va, vb = ka[key], kb[key]
+        d = (va - vb) / abs(vb) if vb else 0
+        good = (d >= 0) if key != "refund_rate" else (d <= 0)
+        grid[i % 4].markdown(f"""<div class="cmp"><div class="h">{lab}</div><div class="row"><span class="a">{fmt(va)}</span>
+        <span class="{'up' if good else 'down'}">{'▲' if d >= 0 else '▼'} {abs(d):.0%}</span></div>
+        <div class="bb">{yb}: {fmt(vb)}</div></div><div style="height:12px"></div>""", unsafe_allow_html=True)
+    parts = [monthly(x).assign(period=str(y)) for x, y in ((fa, ya), (fb, yb)) if len(x)]
+    if parts:
+        both = pd.concat(parts)
+        both["m"] = pd.to_datetime(both.month).dt.strftime("%b")
+        both["mn"] = pd.to_datetime(both.month).dt.month
+        both = both.sort_values("mn")
+        metric = st.radio("Metric", ["net", "orders", "aov", "refund_rate"], horizontal=True,
+                          format_func={"net": "Net revenue", "orders": "Orders", "aov": "Avg order value",
+                                       "refund_rate": "Refund rate"}.get)
+        fig = px.bar(both, x="m", y=metric, color="period", barmode="group",
+                     color_discrete_map={str(ya): TEAL, str(yb): AMBER})
+        fig.update_layout(xaxis_title="", yaxis_title="")
+        if metric in ("net", "aov"):
             fig.update_layout(yaxis_tickprefix="$")
-        fig.update_layout(xaxis_title="", yaxis_title=metric)
-        st.plotly_chart(style(fig, 400, f"{metric} by {grain.lower()}"
-                                         + ("" if split == "Nothing" else f", split by {split.lower()}")),
-                        width="stretch", theme=None)
-    with ctl:
-        st.download_button("⬇  Export slice (CSV)", sl.to_csv(index=False),
-                           file_name=f"slice_{metric.lower().replace(' ', '_')}_{grain.lower()}.csv",
-                           mime="text/csv", width="stretch")
-        st.download_button("⬇  Export filtered rows (CSV)", f.to_csv(index=False),
-                           file_name="order_items_filtered.csv", mime="text/csv", width="stretch")
-    st.markdown("#### Slice table")
-    show = sl.copy()
-    show["period"] = pd.to_datetime(show["period"]).dt.date
-    st.dataframe(show.sort_values("period", ascending=False), width="stretch", hide_index=True, height=320)
+        if metric == "refund_rate":
+            fig.update_layout(yaxis_tickformat=".1%")
+        chart(style(fig, 380, f"{ya} vs {yb}, month by month"))
 
-with pipeline:
+# ======================= Explorer =======================
+with tabs[5]:
+    section("Explorer", "Look inside the data", "Search the filtered order items, or open a single order.")
+    e1, e2, e3 = st.columns([1.3, 1, 1])
+    term = e1.text_input("Search product, channel, source or device", placeholder="e.g. panda, mobile, bsearch")
+    sort_by = e2.selectbox("Sort by", ["Newest first", "Highest net", "Highest refund"])
+    lim = e3.selectbox("Rows to show", [100, 500, 2000, 10000], index=1)
+    ex = f.drop(columns=["order_time_key", "weekday", "year"])
+    if term:
+        t = term.lower()
+        ex = ex[ex[["product", "channel", "source", "device"]].apply(
+            lambda c: c.str.lower().str.contains(t, na=False, regex=False)).any(axis=1)]
+    ex = ex.sort_values({"Newest first": "date_day", "Highest net": "net", "Highest refund": "refund"}[sort_by],
+                        ascending=False)
+    st.caption(f"{len(ex):,} matching order items · showing {min(lim, len(ex)):,}")
+    st.dataframe(ex.head(lim), hide_index=True, width="stretch", height=420, column_config={
+        "order_id": st.column_config.NumberColumn("Order", format="%d"),
+        "date_day": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
+        "product": "Product", "device": "Device", "channel": "Channel", "source": "Source", "status": "Status",
+        "hour": st.column_config.NumberColumn("Hour", format="%d:00"),
+        "gross": st.column_config.NumberColumn("Price", format="$%.2f"),
+        "refund": st.column_config.NumberColumn("Refund", format="$%.2f"),
+        "net": st.column_config.NumberColumn("Net", format="$%.2f"),
+        "margin": st.column_config.NumberColumn("Margin", format="$%.2f")})
+    st.download_button("⬇  Download these rows (CSV)", ex.to_csv(index=False), file_name="explorer_rows.csv",
+                       mime="text/csv")
+
+    section("Order", "Open one order")
+    oid = st.number_input("Order id", min_value=int(data.order_id.min()), max_value=int(data.order_id.max()),
+                          value=int(data.order_id.max()), step=1)
+    one = data[data.order_id == oid]
+    if one.empty:
+        st.info("No order with that id.")
+    else:
+        r = one.iloc[0]
+        tk = int(r.order_time_key) if pd.notna(r.order_time_key) else 0
+        lines = "".join(
+            f"<li>{x.product} · ${x.gross:,.2f}"
+            + (f" · <b style='color:{CORAL}'>refunded ${x.refund:,.2f}</b>" if x.refund else "") + "</li>"
+            for x in one.itertuples())
+        st.markdown(f"""<div class="order"><b>Order #{oid}</b> · {r.date_day:%A %d %B %Y} at {tk // 100:02d}:{tk % 100:02d}
+        · {r.device} · {r.channel} ({r.source})<ul style="margin:8px 0 4px 0">{lines}</ul>
+        Net <b>${one.net.sum():,.2f}</b> · margin ${one.margin.sum():,.2f}</div>""", unsafe_allow_html=True)
+
+# ======================= Pipeline =======================
+with tabs[6]:
+    section("Trust", "Pipeline health",
+            "Every row that comes in is accounted for: loaded, rejected, a duplicate, or waiting.")
     log = q("""SELECT load_type, COUNT(DISTINCT run_id) runs, SUM(rows_in) rows_in, SUM(rows_loaded) loaded,
                       SUM(rows_rejected) rejected, SUM(rows_already_loaded) resent_or_duplicate, SUM(rows_pending) waited
                FROM ops.load_log GROUP BY 1 ORDER BY 1 DESC""")
@@ -595,22 +983,48 @@ with pipeline:
     c = st.columns(4)
     c[0].metric("Fact rows", f"{int(fact.n):,}", help="one row per order item")
     c[1].metric("Load runs feeding the fact", int(fact.runs))
-    c[2].metric("Unexplained row differences", int(rec), help="rows in = loaded + rejected + duplicates + waiting")
-    c[3].metric("Fact rows with a missing key", int(orphans))
+    c[2].metric("Unexplained row differences", int(rec), "✓ balanced" if int(rec) == 0 else "check",
+                delta_color="off", help="rows in = loaded + rejected + duplicates + waiting")
+    c[3].metric("Fact rows with a missing key", int(orphans), "✓ none" if int(orphans) == 0 else "check",
+                delta_color="off")
 
-    st.subheader("Loads: initial and incremental")
-    st.dataframe(log, width="stretch", hide_index=True)
-    left, right = st.columns(2)
-    with left:
-        st.subheader("Watermark per table")
+    per = q("""SELECT table_name, SUM(rows_in) rows_in, SUM(rows_loaded) loaded, SUM(rows_rejected) rejected,
+                      SUM(rows_already_loaded) dup, SUM(rows_pending) pending
+               FROM ops.load_log GROUP BY 1 ORDER BY 2 DESC""").reset_index(drop=True)
+    a, b = st.columns([1.5, 1])
+    with a:
+        tables = per.table_name.tolist()
+        labels = [f"{t} ({int(n):,})" for t, n in zip(tables, per.rows_in)] + ["Loaded", "Rejected", "Duplicate / resent", "Waiting"]
+        colors = [TEAL, CORAL, AMBER, SKY]
+        link_col = ["rgba(31,122,112,.28)", "rgba(217,89,76,.35)", "rgba(233,162,59,.35)", "rgba(63,136,197,.35)"]
+        src_, tgt, val, lc = [], [], [], []
+        for i, row in per.iterrows():
+            for j, k in enumerate(["loaded", "rejected", "dup", "pending"]):
+                if row[k] and row[k] > 0:
+                    src_.append(i); tgt.append(len(tables) + j); val.append(float(row[k])); lc.append(link_col[j])
+        fig = go.Figure(go.Sankey(
+            node=dict(label=labels, pad=14, thickness=16, line=dict(width=0),
+                      color=["#3A4A6B" if DARK else NAVY] * len(tables) + colors),
+            link=dict(source=src_, target=tgt, value=val, color=lc),
+            textfont=dict(color=T["text"], size=12)))
+        chart(style(fig, 400, "Where every incoming row went"))
+    with b:
+        st.markdown("##### Loads: initial and incremental")
+        st.dataframe(log, width="stretch", hide_index=True)
+        st.markdown("##### Watermark per table")
         st.dataframe(q("SELECT table_name, last_created_at, last_run_id FROM ops.watermark ORDER BY 1"),
                      width="stretch", hide_index=True)
-    with right:
-        st.subheader("Rejected rows by rule")
+    a, b = st.columns([1, 1.6])
+    with a:
+        st.markdown("##### Rejected rows by rule")
         rj = q("SELECT table_name, rule_code, COUNT(*) n FROM dq.rejected_records GROUP BY 1, 2 ORDER BY 3 DESC")
         if rj.empty:
-            st.info("No rejected rows in the loads so far.")
+            st.success("No rejected rows in the loads so far.")
         else:
             st.dataframe(rj, width="stretch", hide_index=True)
-    st.subheader("Last 10 loads")
-    st.dataframe(q("SELECT * FROM ops.load_log ORDER BY logged_at DESC LIMIT 10"), width="stretch", hide_index=True)
+    with b:
+        st.markdown("##### Last 10 loads")
+        st.dataframe(q("SELECT * FROM ops.load_log ORDER BY logged_at DESC LIMIT 10"), width="stretch", hide_index=True)
+
+st.markdown(f"""<div class="foot"><span>🧸 Toy Store Data Platform · DEPI Data Engineering track · {TEAM}</span>
+<span>Data: {source_txt}</span></div>""", unsafe_allow_html=True)
