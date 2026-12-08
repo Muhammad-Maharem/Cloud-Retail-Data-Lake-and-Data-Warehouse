@@ -8,9 +8,9 @@ The project is built twice, on purpose. Once in the cloud on Microsoft Fabric an
 
 | Folder / file | What it is |
 |---|---|
-| [`docs/fabric_implementation.md`](docs/fabric_implementation.md) | The cloud build, step by step: Fabric lakehouses, Dataflow Gen2 bronze → silver → gold, the Power BI dashboard, the ADLS Gen2 zones and the warehouse |
-| [`fabric/`](fabric/) | Code from the cloud build: the warehouse SQL (load, checks, the four views), the notebooks that fill ADLS and the warehouse, and the end-to-end pipeline `pl_toystore_end_to_end` |
-| [`pipeline/`](pipeline/) | The local build: Airflow runs Python data-quality checks, then dbt builds the star schema in DuckDB. It has an initial load, incremental loads every 5 minutes, and Kafka streaming. It has its own README. |
+| [`cloud/`](cloud/) | The cloud build on Microsoft Fabric and Azure. Its README walks through it step by step: lakehouses, Dataflow Gen2 bronze → silver → gold, the Power BI dashboard, ADLS Gen2 zones, the warehouse, the end-to-end pipeline and the Eventstream. Code sits in `warehouse/`, `notebooks/`, `pipeline/` and `eventstream/`. |
+| [`local/`](local/) | The local build: Airflow runs Python data-quality checks, then dbt builds the star schema in DuckDB. Initial load, incremental loads every 5 minutes, Kafka streaming with Kafka UI, and a Streamlit dashboard. It has its own README. |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions. On every push it unzips the data, runs the data-quality regression test, builds and tests the star schema with dbt, checks the headline numbers, and replays the incremental + Kafka path in memory. A second job checks the Fabric pipeline, Eventstream and notebook definitions and that no keys were committed. |
 | `Toy Store E-Commerce Database.zip` | The source CSVs |
 | `DEPI_Project_Documentation.pdf` | The project documentation (requirements, design, data-quality rules) |
 
@@ -42,4 +42,4 @@ Everything runs on an F2 capacity paid from an Azure for Students subscription. 
 
 ## Team
 
-DEPI Data Engineering track, Egypt University of Informatics.
+DEPI Data Engineering track.

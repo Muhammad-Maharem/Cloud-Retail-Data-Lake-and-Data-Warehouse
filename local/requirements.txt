@@ -7,5 +7,8 @@ dbt-core>=1.10,<2
 dbt-duckdb>=1.9,<2
 # streaming (the producer and consumer also run in their own container)
 confluent-kafka>=2.5
+# dashboard (also runs in its own container)
+streamlit>=1.40
+plotly>=5.24
 # only for tests/stream_test_inmemory.py (Kafka without a broker)
 mockafka-py>=0.2

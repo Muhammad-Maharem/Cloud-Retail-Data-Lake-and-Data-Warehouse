@@ -1,4 +1,4 @@
-"""Unzip the Maven Toy Store CSV files into pipeline/data/raw.
+"""Unzip the Maven Toy Store CSV files into local/data/raw.
 
 The CSVs are too big to keep in git one by one, so the repo keeps the zip
 ("Toy Store E-Commerce Database.zip") at its root. Run this once after cloning.

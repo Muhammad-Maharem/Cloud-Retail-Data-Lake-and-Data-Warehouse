@@ -141,7 +141,7 @@ The documentation puts the lake on Azure Data Lake Storage Gen2 with three zones
 | `processed` | The validated, typed tables as Parquet | the `raw_*` tables in `lh_raw` |
 | `curated` | The star schema as Parquet (5 dims + `fact_order_items`) | the `gold_*` tables in `lh_raw` |
 
-The notebook `nb_03_adls_zones` does all of it in one go. It creates the containers if they're missing, copies the files and writes the Parquet. The code is in [`fabric/nb_03_adls_zones.py`](../fabric/nb_03_adls_zones.py).
+The notebook `nb_03_adls_zones` does all of it in one go. It creates the containers if they're missing, copies the files and writes the Parquet. The code is in [`notebooks/nb_03_adls_zones.py`](notebooks/nb_03_adls_zones.py).
 
 No keys or SAS tokens are involved. Fabric reaches the storage account with my own Entra login, so the one thing it needed was a role: I gave my account **Storage Blob Data Contributor** on `adelstorge10rg` only (not on the resource group or the subscription). Owner on the subscription is not enough on its own, because Owner covers managing the account, not reading or writing the data inside it.
 
@@ -162,7 +162,7 @@ On top of that there are four views, one per business question:
 | `vw_campaign_performance` | Q3 in more detail, by `utm_source` / `utm_campaign` |
 | `vw_sales_by_product_month` | Gross revenue, net revenue and margin by product and month |
 
-The SQL is in [`fabric/`](../fabric/): `01_load_star_schema.sql`, `02_checks.sql` and `03_business_questions.sql`. The notebook `nb_04_warehouse_load` is a Python notebook that runs the same SQL through `%%tsql` cells, one batch per cell, so rebuilding the warehouse is a single click.
+The SQL is in [`warehouse/`](warehouse/): `01_load_star_schema.sql`, `02_checks.sql` and `03_business_questions.sql`. The notebook `nb_04_warehouse_load` is a Python notebook that runs the same SQL through `%%tsql` cells, one batch per cell, so rebuilding the warehouse is a single click.
 
 What I checked afterwards, straight in the warehouse SQL editor:
 
@@ -175,7 +175,7 @@ What I checked afterwards, straight in the warehouse SQL editor:
 | Paid Search revenue (`vw_channel_performance`) | $1,544,817 |
 | Quarters in `vw_quarterly_trend` | 13 (2012-Q1 to 2015-Q1) |
 
-All of it matches the dashboard and the Airflow run in [`pipeline/`](../pipeline/), so the three builds (Fabric dataflows, the warehouse and dbt on DuckDB) agree with each other.
+All of it matches the dashboard and the Airflow run in [`local/`](../local/), so the three builds (Fabric dataflows, the warehouse and dbt on DuckDB) agree with each other.
 
 A small trap: the Fabric SQL editor doesn't split on `GO`. Each `CREATE VIEW` has to be run on its own, which is why the notebook keeps them in separate cells. Also, a query can't mix `sys.views` with user tables ("not supported in distributed processing mode"), so check the views with a separate query.
 
@@ -193,7 +193,7 @@ With the instructor we built `Pipeline_1`: four Refresh Dataflow activities in a
 | 7 | `adls_zones` | Notebook (`nb_03_adls_zones`) | Copies raw / processed / curated to ADLS Gen2 |
 | 8 | `warehouse_load` | Notebook (`nb_04_warehouse_load`) | Rebuilds `wh_toystore` and its four views |
 
-Every step runs only if the one before it succeeded, so a failure stops the run where it happened and the Monitor page shows which step it was. The definition is in [`fabric/pl_toystore_end_to_end.json`](../fabric/pl_toystore_end_to_end.json).
+Every step runs only if the one before it succeeded, so a failure stops the run where it happened and the Monitor page shows which step it was. The definition is in [`pipeline/pl_toystore_end_to_end.json`](pipeline/pl_toystore_end_to_end.json).
 
 Why two new small notebooks instead of `nb_01`: `nb_01` also holds the one-off cells that set up the semantic model and the report, and one of them runs `%pip install`. Fabric refuses `%pip` inside a pipeline run (`MagicUsageError`), and those cells shouldn't run every time anyway. So `nb_pl_ingest` has cells 1–3 of `nb_01` and `nb_pl_validate` has cell 4. `nb_01` stays as it was, as the record of how we set things up.
 
@@ -210,7 +210,7 @@ The first full run on 8 Dec took 19 minutes, and every step succeeded:
 | adls_zones | 2m 40s |
 | warehouse_load | 1m 07s |
 
-![The pipeline run in the Monitoring hub](../fabric/pipeline_run.jpg)
+![The pipeline run in the Monitoring hub](images/pipeline_run.jpg)
 
 The pipeline has no schedule, for the same reason as the Airflow DAG: the source files don't change. To run it, resume `adelcap`, open `pl_toystore_end_to_end` and press Run, then pause the capacity when it's done. On an F2 the run costs roughly 20 minutes of capacity time.
 
@@ -218,7 +218,7 @@ The pipeline has no schedule, for the same reason as the Airflow DAG: the source
 
 ## 10. Live events with Eventstream (`es_toystore_events`)
 
-The local build streams the 2015 events through Kafka (see [`pipeline/README.md`](../pipeline/README.md)). On the cloud side, the same producer sends them to a Fabric Eventstream instead:
+The local build streams the 2015 events through Kafka (see [`local/README.md`](../local/README.md)). On the cloud side, the same producer sends them to a Fabric Eventstream instead:
 
 ```
 streaming/producer.py ──Kafka protocol──► es_toystore_events ──► lh_raw.stream_events (Delta)
@@ -230,7 +230,7 @@ streaming/producer.py ──Kafka protocol──► es_toystore_events ──►
 - **One topic, one shape:** an Eventstream endpoint has a single topic, so in this mode every event is sent in the same envelope: `table`, `record_key`, `event_time` and `payload`, where `payload` is the original row as JSON. All six tables then fit in one Delta table, and splitting them out later is a `WHERE table = '...'`.
 - **Destination:** the `stream_events` table in `lh_raw`. Rows are written every 60 seconds or 5,000 events, whichever comes first.
 
-The definition (without any keys) is in [`fabric/es_toystore_events.json`](../fabric/es_toystore_events.json).
+The definition (without any keys) is in [`eventstream/es_toystore_events.json`](eventstream/es_toystore_events.json).
 
 **Test run, 8 Dec.** I replayed the first week of 2015 at one store hour per second (`--until 2015-01-08 --speed 3600 --bad-events 3`). That took about 3 minutes from the laptop. Every event arrived:
 
@@ -243,7 +243,7 @@ The definition (without any keys) is in [`fabric/es_toystore_events.json`](../fa
 | order_item_refunds | 20 + 1 broken | 21 |
 | **Total** | **22,659** | **22,659** |
 
-![Event counts per table in stream_events](../fabric/eventstream_stream_events.jpg)
+![Event counts per table in stream_events](images/eventstream_stream_events.jpg)
 
 The three broken events land too (one of them shows `not a date` as its time), because the Eventstream only carries events and doesn't check them. Checking happens on the way into the model, the same as the local incremental load.
 

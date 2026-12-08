@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  local-pipeline:
+    name: Local build (DQ, dbt, incremental + Kafka test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: local
+    env:
+      DUCKDB_PATH: ${{ github.workspace }}/local/data/warehouse/toystore.duckdb
+      DBT_PROFILES_DIR: ${{ github.workspace }}/local/dbt_project
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "False"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: local/requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Unzip the source CSVs
+        run: |
+          mkdir -p data/warehouse
+          python scripts/get_raw_data.py
+
+      - name: Data-quality regression test (every planted issue must be caught)
+        run: |
+          python scripts/inject_issues.py
+          python scripts/validate_raw.py --source raw_dirty --run-id ci-dirty
+
+      - name: Full load + dbt build and tests
+        run: |
+          python scripts/validate_raw.py --source raw --run-id ci-full
+          python scripts/load_to_ods.py --mode full
+          (cd dbt_project && dbt build --full-refresh)
+
+      - name: Check the headline numbers
+        run: |
+          python - <<'PY'
+          import duckdb, os
+          con = duckdb.connect(os.environ["DUCKDB_PATH"], read_only=True)
+          rows, net = con.execute(
+              "select count(*), sum(net_revenue_usd) from main_dwh.fact_order_items").fetchone()
+          print("fact rows:", rows, "net revenue:", net)
+          assert rows == 40025 and float(net) == 1853171.06, "totals changed"
+          PY
+
+      - name: Initial load, then incremental loads through Kafka (in memory)
+        run: |
+          rm -f "$DUCKDB_PATH"
+          python scripts/split_initial_incremental.py
+          python scripts/validate_raw.py --source initial --run-id ci-initial
+          python scripts/load_to_ods.py --mode initial
+          (cd dbt_project && dbt build --full-refresh)
+          python tests/stream_test_inmemory.py
+
+  cloud-definitions:
+    name: Cloud definitions (Fabric pipeline, Eventstream, notebooks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JSON files and notebooks parse
+        run: |
+          for f in cloud/pipeline/*.json cloud/eventstream/*.json cloud/notebooks/*.ipynb; do
+            python -m json.tool "$f" > /dev/null && echo "ok  $f"
+          done
+          python -m py_compile cloud/notebooks/*.py
+
+      - name: No keys committed
+        run: |
+          if grep -rInE "SharedAccessKey=|AccountKey=|sv=20[0-9]{2}-|Bearer [A-Za-z0-9._-]{20,}" \
+               --exclude-dir=.git .; then
+            echo "Found something that looks like a key. Remove it and rotate it."; exit 1
+          fi
+          echo "no keys found"

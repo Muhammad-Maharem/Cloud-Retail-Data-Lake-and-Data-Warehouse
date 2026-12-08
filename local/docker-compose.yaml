@@ -8,8 +8,9 @@
 #
 # Airflow UI: http://localhost:8080 (no login, local use only)
 # Kafka UI:   http://localhost:8081
+# Dashboard:  http://localhost:8501
 # From your own machine Kafka is on localhost:9092; inside the containers it is kafka:19092.
-# The whole pipeline/ folder is mounted, so edits to the DAGs or scripts show up right away.
+# The whole local/ folder is mounted, so edits to the DAGs or scripts show up right away.
 
 x-streaming: &streaming
   build: ./streaming
@@ -21,6 +22,10 @@ x-streaming: &streaming
   depends_on:
     kafka-init:
       condition: service_completed_successfully
+
+# Keep the old project name so the containers and the kafka-data volume stay the same
+# after the folder was renamed from pipeline/ to local/.
+name: pipeline
 
 services:
   kafka:
@@ -86,6 +91,19 @@ services:
     <<: *streaming
     entrypoint: ["python", "streaming/producer.py"]
     profiles: ["tools"]
+
+  # Streamlit dashboard on the DuckDB warehouse (read-only)
+  dashboard:
+    build: ./dashboard
+    working_dir: /app
+    volumes:
+      - ./:/app
+    command: ["streamlit", "run", "dashboard/app.py", "--server.port", "8501", "--server.address", "0.0.0.0",
+              "--browser.gatherUsageStats", "false"]
+    environment:
+      DUCKDB_PATH: /app/data/warehouse/toystore.duckdb
+    ports:
+      - "8501:8501"
 
   airflow:
     image: apache/airflow:3.1.3-python3.12

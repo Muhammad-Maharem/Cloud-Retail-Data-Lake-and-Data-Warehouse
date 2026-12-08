@@ -111,12 +111,25 @@ That's the test that matters. I loaded the history and then added the rest in pi
 2. The broken events are rejected with the right code: NEG_AMOUNT, BAD_DATE, and ORPHAN_KEY after waiting 3 runs.
 3. It then resends 5,000 events that were already loaded. All 5,000 are recognised and skipped, and the fact table doesn't change.
 
+## Dashboard
+
+A Streamlit dashboard (`dashboard/app.py`) reads the DuckDB warehouse and has two tabs:
+
+- **Sales**: the KPIs (net and gross revenue, orders, average order value, conversion, refund rate), then one chart per business question: revenue by month (gross vs net), conversion by quarter, revenue by channel, revenue per session by quarter, plus net revenue by product.
+- **Pipeline**: fact rows, load runs, unexplained reconciliation differences and missing keys, loads by type, the watermark per table, rejected rows by rule and the last 10 loads.
+
+It runs as the `dashboard` service in docker-compose at http://localhost:8501, or without Docker: `streamlit run dashboard/app.py`.
+
+![Dashboard, sales tab](docs/local_dashboard_sales.png)
+
+![Dashboard, pipeline tab](docs/local_dashboard_pipeline.png)
+
 ## Run it
 
 You need the repo cloned. The raw CSVs come from the zip at the repo root:
 
 ```bash
-cd pipeline
+cd local
 python scripts/get_raw_data.py        # unzips the 6 CSVs into data/raw/
 ```
 
@@ -126,7 +139,7 @@ python scripts/get_raw_data.py        # unzips the 6 CSVs into data/raw/
 docker compose up -d
 ```
 
-This starts Kafka, Kafka UI (http://localhost:8081), the consumer and Airflow (http://localhost:8080). The first start takes a few minutes while the containers install dbt and pandas. Neither UI has a login, so keep them on your own machine.
+This starts Kafka, Kafka UI (http://localhost:8081), the consumer, Airflow (http://localhost:8080) and the dashboard (http://localhost:8501). The first start takes a few minutes while the containers install dbt and pandas. Neither UI has a login, so keep them on your own machine.
 
 - **Full load:** trigger `toystore_pipeline`. To test the data-quality rules, use the config `{"source": "raw_dirty"}`.
 - **Initial + incremental:**
@@ -172,7 +185,7 @@ On Windows Airflow needs Docker or WSL. The plain-Python steps above work anywhe
 - `data/` is ignored by git, so nothing generated gets committed by accident.
 - Seif's original `load_to_ods.py` read the CSVs by file name only, so it worked only from inside `data/raw`. This version builds the full path.
 - The rules live in `scripts/dq_rules.py`, so the full load and the incremental load can't drift apart.
-- To send events to a Fabric Eventstream instead of the local Kafka, set `KAFKA_BOOTSTRAP`, `KAFKA_SINGLE_TOPIC`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` (see `streaming/kafka_config.py`). Keep them in `.env`, which git ignores. In this mode each event goes out in a fixed envelope (`table`, `record_key`, `event_time`, `payload`), because an Eventstream has a single topic. The test run is in section 10 of [`docs/fabric_implementation.md`](../docs/fabric_implementation.md).
+- To send events to a Fabric Eventstream instead of the local Kafka, set `KAFKA_BOOTSTRAP`, `KAFKA_SINGLE_TOPIC`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD` (see `streaming/kafka_config.py`). Keep them in `.env`, which git ignores. In this mode each event goes out in a fixed envelope (`table`, `record_key`, `event_time`, `payload`), because an Eventstream has a single topic. The test run is in section 10 of [`cloud/README.md`](../cloud/README.md).
 - Tested for real on Windows with Docker Desktop: Kafka received 252,572 events with none failed, the consumer landed them in 247 files, and the incremental DAG brought the fact table to 40,025 rows and $1,853,171.06, the same as the full load.
 - One thing that bit us on Windows: the consumer container runs as root, and Airflow runs as user 50000, so Airflow couldn't move the landing files the consumer had created. The loader now keeps a list of loaded files in `ops.processed_files` and does all its database work in one transaction. Moving the files is only tidying up, and a failed run leaves the ODS untouched.
 - Tested with Airflow 3.1.3, dbt-core 1.12 with dbt-duckdb 1.11, DuckDB 2.0, pandas 3.1, confluent-kafka 2.16 and Python 3.12.

@@ -12,7 +12,7 @@ source = "initial"    initial load: only the history before 2015-01-01. The rest
 Every mode rebuilds the ODS and the star schema from scratch (dbt --full-refresh).
 
 The tasks call the scripts in scripts/ and the dbt project in dbt_project/, so the
-same steps also run without Airflow (see pipeline/README.md).
+same steps also run without Airflow (see local/README.md).
 """
 import os
 from datetime import datetime, timedelta
