@@ -1,5 +1,16 @@
 
-{{ config(materialized='table') }}
+{{
+    config(
+        materialized='incremental',
+        unique_key='order_item_id',
+        incremental_strategy='delete+insert',
+        on_schema_change='append_new_columns'
+    )
+}}
+
+-- Incremental: on a normal run only the order items that are new since the last
+-- build are added, plus any older item that just got a refund (its row is deleted
+-- and rebuilt, so net revenue stays right). A full refresh rebuilds everything.
 
 with order_items as (
 
@@ -26,7 +37,8 @@ refunds as (
 
     select
         order_item_id,
-        sum(refund_amount_usd) as refund_amount_usd
+        sum(refund_amount_usd) as refund_amount_usd,
+        max(_loaded_at) as refund_loaded_at
     from {{ ref('stg_order_item_refunds') }}
     group by order_item_id
 
@@ -59,7 +71,12 @@ order_item_details as (
 
         -- Refund Measure
         coalesce(r.refund_amount_usd, 0)
-            as refund_amount_usd
+            as refund_amount_usd,
+
+        -- Lineage
+        oi._run_id,
+        greatest(oi._loaded_at, coalesce(r.refund_loaded_at, oi._loaded_at))
+            as _loaded_at
 
     from order_items oi
 
@@ -71,6 +88,11 @@ order_item_details as (
 
     left join refunds r
         on oi.order_item_id = r.order_item_id
+
+    {% if is_incremental() %}
+    where oi._loaded_at > (select max(_loaded_at) from {{ this }})
+       or r.refund_loaded_at > (select max(_loaded_at) from {{ this }})
+    {% endif %}
 
 )
 
@@ -115,7 +137,11 @@ select
     details.price_usd
         - details.refund_amount_usd
         - details.cogs_usd
-        as net_profit_after_refunds_usd
+        as net_profit_after_refunds_usd,
+
+    -- Lineage: which load run brought the item in, and when the row last changed
+    details._run_id,
+    details._loaded_at
 
 from order_item_details details
 

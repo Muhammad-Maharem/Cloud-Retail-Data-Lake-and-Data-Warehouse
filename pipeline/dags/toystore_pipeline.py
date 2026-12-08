@@ -1,11 +1,15 @@
-"""Toy Store pipeline: raw CSV -> validated Parquet -> DuckDB ODS -> dbt star schema -> curated Parquet.
+"""Toy Store full / initial load: raw CSV -> validated Parquet -> DuckDB ODS -> dbt star schema -> curated Parquet.
 
 Run it by hand from the Airflow UI (Trigger DAG w/ config) or the CLI:
     airflow dags trigger toystore_pipeline
-    airflow dags trigger toystore_pipeline --conf '{"source": "raw_dirty"}'
+    airflow dags trigger toystore_pipeline --conf '{"source": "initial"}'
 
-source = "raw"        the real Maven files (the default)
-source = "raw_dirty"  a copy with 300 planted problems; the validator must catch all of them
+source = "raw"        full load of the real Maven files (the default)
+source = "raw_dirty"  full load of a copy with 300 planted problems; the validator must catch all of them
+source = "initial"    initial load: only the history before 2015-01-01. The rest arrives later
+                      through Kafka and the toystore_incremental DAG.
+
+Every mode rebuilds the ODS and the star schema from scratch (dbt --full-refresh).
 
 The tasks call the scripts in scripts/ and the dbt project in dbt_project/, so the
 same steps also run without Airflow (see pipeline/README.md).
@@ -20,7 +24,7 @@ from airflow.sdk import DAG, Param
 PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
 DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
 ENV = {"DUCKDB_PATH": DB, "TOYSTORE_PROJECT_DIR": PROJECT, "DBT_PROFILES_DIR": f"{PROJECT}/dbt_project",
-       "PATH": os.environ.get("PATH", "")}
+       "DBT_SEND_ANONYMOUS_USAGE_STATS": "False", "PATH": os.environ.get("PATH", "")}
 DBT = f"cd {PROJECT}/dbt_project && dbt"
 
 with DAG(
@@ -30,15 +34,17 @@ with DAG(
     schedule=None,
     catchup=False,
     default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
-    params={"source": Param("raw", enum=["raw", "raw_dirty"], description="raw = real files, raw_dirty = copy with planted problems")},
+    params={"source": Param("raw", enum=["raw", "raw_dirty", "initial"],
+                            description="raw = real files, raw_dirty = copy with planted problems, initial = history before 2015 only")},
     tags=["depi", "toystore", "dbt", "duckdb"],
 ) as dag:
 
     make_dirty_copy = BashOperator(
         task_id="make_dirty_copy",
-        bash_command=(f'if [ "{{{{ params.source }}}}" = "raw_dirty" ]; then '
-                      f"cd {PROJECT} && python scripts/inject_issues.py; "
-                      'else echo "source=raw, nothing to plant"; fi'),
+        bash_command=(f'cd {PROJECT} && case "{{{{ params.source }}}}" in '
+                      'raw_dirty) python scripts/inject_issues.py ;; '
+                      'initial) python scripts/split_initial_incremental.py && rm -rf data/landing data/stream_state.json ;; '
+                      '*) echo "source=raw, nothing to prepare" ;; esac'),
         env=ENV,
     )
 
@@ -48,12 +54,17 @@ with DAG(
         env=ENV,
     )
 
-    load_ods = BashOperator(task_id="load_ods", bash_command=f"cd {PROJECT} && python scripts/load_to_ods.py", env=ENV)
+    load_ods = BashOperator(
+        task_id="load_ods",
+        bash_command=(f'cd {PROJECT} && python scripts/load_to_ods.py --mode '
+                      '{{ "initial" if params.source == "initial" else "full" }}'),
+        env=ENV,
+    )
 
-    dbt_run_staging = BashOperator(task_id="dbt_run_staging", bash_command=f"{DBT} run --select staging", env=ENV)
+    dbt_run_staging = BashOperator(task_id="dbt_run_staging", bash_command=f"{DBT} run --select staging --full-refresh", env=ENV)
     dbt_test_staging = BashOperator(task_id="dbt_test_staging",
                                     bash_command=f"{DBT} test --select staging assert_reconciliation_balanced", env=ENV)
-    dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} run --select marts", env=ENV)
+    dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} run --select marts --full-refresh", env=ENV)
     dbt_test_marts = BashOperator(task_id="dbt_test_marts",
                                   bash_command=f"{DBT} test --select marts assert_fact_keys_resolve", env=ENV)
 

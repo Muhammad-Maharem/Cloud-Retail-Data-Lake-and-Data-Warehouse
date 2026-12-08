@@ -1,4 +1,7 @@
-{{ config(materialized='table') }}
+{{ config(materialized='incremental') }}
+
+-- Append-only: keys never change once given out, so fact rows loaded in earlier
+-- runs keep pointing at the right traffic source. New combinations get the next keys.
 
 with sessions as (
 
@@ -35,9 +38,19 @@ traffic_sources as (
 
 )
 
+{% if is_incremental() %}
+, new_sources as (
+    select t.*
+    from traffic_sources t
+    left join {{ this }} d
+        using (utm_source, utm_campaign, utm_content, http_referer)
+    where d.traffic_key is null
+)
+{% endif %}
+
 select
 
-    row_number() over (
+    {% if is_incremental() %}(select coalesce(max(traffic_key), 0) from {{ this }}) + {% endif %}row_number() over (
         order by
             utm_source,
             utm_campaign,
@@ -50,4 +63,4 @@ select
     utm_content,
     http_referer
 
-from traffic_sources
+from {% if is_incremental() %}new_sources{% else %}traffic_sources{% endif %}

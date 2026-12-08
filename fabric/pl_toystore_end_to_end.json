@@ -1,0 +1,196 @@
+{
+  "properties": {
+    "description": "End-to-end Toy Store run: ingest -> bronze -> silver -> gold -> final gold -> check against the team model -> ADLS zones -> warehouse",
+    "activities": [
+      {
+        "name": "ingest",
+        "type": "TridentNotebook",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "11dc42c4-7963-4402-96aa-fd223f3d3df1",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311"
+        }
+      },
+      {
+        "name": "bronze",
+        "type": "RefreshDataflow",
+        "dependsOn": [
+          {
+            "activity": "ingest",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "dataflowId": "f08c14cf-0ecb-4011-ac30-ce43c6655b23",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+          "notifyOption": "NoNotification",
+          "dataflowType": "DataflowFabric",
+          "executeMashupQueriesOnly": true
+        }
+      },
+      {
+        "name": "silver",
+        "type": "RefreshDataflow",
+        "dependsOn": [
+          {
+            "activity": "bronze",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "dataflowId": "f503aad2-5354-4460-9e58-74576f151922",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+          "notifyOption": "NoNotification",
+          "dataflowType": "DataflowFabric",
+          "executeMashupQueriesOnly": true
+        }
+      },
+      {
+        "name": "gold",
+        "type": "RefreshDataflow",
+        "dependsOn": [
+          {
+            "activity": "silver",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "dataflowId": "5dd1ea24-e273-4137-9d96-aa259d2b43d7",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+          "notifyOption": "NoNotification",
+          "dataflowType": "DataflowFabric",
+          "executeMashupQueriesOnly": true
+        }
+      },
+      {
+        "name": "final_gold",
+        "type": "RefreshDataflow",
+        "dependsOn": [
+          {
+            "activity": "gold",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "dataflowId": "272b6f4f-e240-4528-8431-8410f147bce4",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+          "notifyOption": "NoNotification",
+          "dataflowType": "DataflowFabric",
+          "executeMashupQueriesOnly": true
+        }
+      },
+      {
+        "name": "validate_vs_model",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "final_gold",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "705511ed-4abc-40e7-b838-8b761f2ea499",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311"
+        }
+      },
+      {
+        "name": "adls_zones",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "validate_vs_model",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "37183904-faa6-45f2-9936-d578f63a4849",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311"
+        }
+      },
+      {
+        "name": "warehouse_load",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "adls_zones",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.12:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "6be35656-679a-4184-93e6-1f35f31c1f25",
+          "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311"
+        }
+      }
+    ]
+  }
+}

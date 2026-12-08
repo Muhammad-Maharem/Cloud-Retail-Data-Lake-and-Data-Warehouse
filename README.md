@@ -9,8 +9,8 @@ The project is built twice, on purpose. Once in the cloud on Microsoft Fabric an
 | Folder / file | What it is |
 |---|---|
 | [`docs/fabric_implementation.md`](docs/fabric_implementation.md) | The cloud build, step by step: Fabric lakehouses, Dataflow Gen2 bronze → silver → gold, the Power BI dashboard, the ADLS Gen2 zones and the warehouse |
-| [`fabric/`](fabric/) | Code from the cloud build: the warehouse SQL (load, checks, the four views) and the two notebooks that fill ADLS and the warehouse |
-| [`pipeline/`](pipeline/) | The local build: Airflow runs Python data-quality checks, then dbt builds the star schema in DuckDB. It has its own README. |
+| [`fabric/`](fabric/) | Code from the cloud build: the warehouse SQL (load, checks, the four views), the notebooks that fill ADLS and the warehouse, and the end-to-end pipeline `pl_toystore_end_to_end` |
+| [`pipeline/`](pipeline/) | The local build: Airflow runs Python data-quality checks, then dbt builds the star schema in DuckDB. It has an initial load, incremental loads every 5 minutes, and Kafka streaming. It has its own README. |
 | `Toy Store E-Commerce Database.zip` | The source CSVs |
 | `DEPI_Project_Documentation.pdf` | The project documentation (requirements, design, data-quality rules) |
 
@@ -23,6 +23,10 @@ CSV files ──► lh_raw (Fabric lakehouse)
                 ├──► Power BI dashboard (Direct Lake)
                 ├──► ADLS Gen2 adelstorge10rg: raw / processed / curated
                 └──► Fabric Warehouse wh_toystore + 4 SQL views
+
+All of it runs in order from one Fabric pipeline, pl_toystore_end_to_end.
+
+producer.py ──► Eventstream es_toystore_events ──► lh_raw.stream_events   (live events)
 ```
 
 Everything runs on an F2 capacity paid from an Azure for Students subscription. Pause the capacity when you're done; it bills by the hour.

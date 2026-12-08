@@ -1,4 +1,6 @@
-{{ config(materialized='table') }}
+{{ config(materialized='incremental') }}
+
+-- Append-only, like dim_traffic: existing keys never change.
 
 with sessions as (
 
@@ -18,11 +20,20 @@ devices as (
 
 )
 
+{% if is_incremental() %}
+, new_devices as (
+    select v.*
+    from devices v
+    left join {{ this }} d using (device_type)
+    where d.device_key is null
+)
+{% endif %}
+
 select
-    row_number() over (
+    {% if is_incremental() %}(select coalesce(max(device_key), 0) from {{ this }}) + {% endif %}row_number() over (
         order by device_type
     ) as device_key,
 
     device_type
 
-from devices
+from {% if is_incremental() %}new_devices{% else %}devices{% endif %}

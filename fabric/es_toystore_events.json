@@ -1,0 +1,48 @@
+{
+  "sources": [
+    {
+      "name": "toystore-producer",
+      "type": "CustomEndpoint",
+      "properties": {}
+    }
+  ],
+  "destinations": [
+    {
+      "name": "lh-raw-stream-events",
+      "type": "Lakehouse",
+      "properties": {
+        "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+        "itemId": "163fedd1-3f79-4d25-87de-9a64d35784f9",
+        "schema": "",
+        "deltaTable": "stream_events",
+        "minimumRows": 5000,
+        "maximumDurationInSeconds": 60,
+        "inputSerialization": {
+          "type": "Json",
+          "properties": {
+            "encoding": "UTF8"
+          }
+        }
+      },
+      "inputNodes": [
+        {
+          "name": "es_toystore_events-stream"
+        }
+      ]
+    }
+  ],
+  "streams": [
+    {
+      "name": "es_toystore_events-stream",
+      "type": "DefaultStream",
+      "properties": {},
+      "inputNodes": [
+        {
+          "name": "toystore-producer"
+        }
+      ]
+    }
+  ],
+  "operators": [],
+  "compatibilityLevel": "1.0"
+}

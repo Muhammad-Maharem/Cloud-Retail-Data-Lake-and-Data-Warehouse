@@ -8,3 +8,5 @@ logs/
 *.duckdb.wal
 __pycache__/
 .venv/
+.env
+.local/

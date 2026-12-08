@@ -127,6 +127,8 @@ Two notes. Building a semantic model needs a Power BI Pro licence, so a free acc
 6. To refresh the ADLS zones, run `nb_03_adls_zones`. To rebuild the warehouse, run `nb_04_warehouse_load` (sections 7 and 8).
 7. Pause `adelcap`.
 
+Or skip steps 2 to 6 and run `pl_toystore_end_to_end`, which does all of them in order (section 9).
+
 ---
 
 ## 7. ADLS Gen2 zones (`adelstorge10rg`)
@@ -176,3 +178,73 @@ What I checked afterwards, straight in the warehouse SQL editor:
 All of it matches the dashboard and the Airflow run in [`pipeline/`](../pipeline/), so the three builds (Fabric dataflows, the warehouse and dbt on DuckDB) agree with each other.
 
 A small trap: the Fabric SQL editor doesn't split on `GO`. Each `CREATE VIEW` has to be run on its own, which is why the notebook keeps them in separate cells. Also, a query can't mix `sys.views` with user tables ("not supported in distributed processing mode"), so check the views with a separate query.
+
+---
+
+## 9. One pipeline for the whole run (`pl_toystore_end_to_end`)
+
+With the instructor we built `Pipeline_1`: four Refresh Dataflow activities in a row (bronze → silver → gold → final gold), each waiting for the one before it to succeed. I built the same thing for our project, but made it cover the whole run. It now starts from the raw files and ends at the warehouse, so one click (or one schedule) runs the entire project:
+
+| # | Activity | Type | What it does |
+|---|---|---|---|
+| 1 | `ingest` | Notebook (`nb_pl_ingest`) | Downloads the CSVs, loads the `raw_*` tables, builds the calendar |
+| 2–5 | `bronze`, `silver`, `gold`, `final_gold` | Refresh Dataflow | The same four dataflows as before, in the same order as the instructor's pipeline |
+| 6 | `validate_vs_model` | Notebook (`nb_pl_validate`) | Checks the gold star schema against the team's modeled tables in `lh_modeled` |
+| 7 | `adls_zones` | Notebook (`nb_03_adls_zones`) | Copies raw / processed / curated to ADLS Gen2 |
+| 8 | `warehouse_load` | Notebook (`nb_04_warehouse_load`) | Rebuilds `wh_toystore` and its four views |
+
+Every step runs only if the one before it succeeded, so a failure stops the run where it happened and the Monitor page shows which step it was. The definition is in [`fabric/pl_toystore_end_to_end.json`](../fabric/pl_toystore_end_to_end.json).
+
+Why two new small notebooks instead of `nb_01`: `nb_01` also holds the one-off cells that set up the semantic model and the report, and one of them runs `%pip install`. Fabric refuses `%pip` inside a pipeline run (`MagicUsageError`), and those cells shouldn't run every time anyway. So `nb_pl_ingest` has cells 1–3 of `nb_01` and `nb_pl_validate` has cell 4. `nb_01` stays as it was, as the record of how we set things up.
+
+The first full run on 8 Dec took 19 minutes, and every step succeeded:
+
+| Activity | Time |
+|---|---|
+| ingest | 2m 24s |
+| bronze | 3m 22s |
+| silver | 2m 36s |
+| gold | 2m 37s |
+| final_gold | 2m 37s |
+| validate_vs_model | 1m 24s |
+| adls_zones | 2m 40s |
+| warehouse_load | 1m 07s |
+
+![The pipeline run in the Monitoring hub](../fabric/pipeline_run.jpg)
+
+The pipeline has no schedule, for the same reason as the Airflow DAG: the source files don't change. To run it, resume `adelcap`, open `pl_toystore_end_to_end` and press Run, then pause the capacity when it's done. On an F2 the run costs roughly 20 minutes of capacity time.
+
+---
+
+## 10. Live events with Eventstream (`es_toystore_events`)
+
+The local build streams the 2015 events through Kafka (see [`pipeline/README.md`](../pipeline/README.md)). On the cloud side, the same producer sends them to a Fabric Eventstream instead:
+
+```
+streaming/producer.py ──Kafka protocol──► es_toystore_events ──► lh_raw.stream_events (Delta)
+ (on the laptop)          (custom endpoint     (default stream)      one row per event
+                           "toystore-producer")
+```
+
+- **Source:** a custom endpoint. It speaks the Kafka protocol, so `producer.py` needed no new library. It only needs four settings: `KAFKA_BOOTSTRAP`, `KAFKA_SINGLE_TOPIC`, `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD`. The values come from the source's Details → Kafka → SAS Key Authentication page and go in a local `.env` file that git ignores. The key never goes into the repo.
+- **One topic, one shape:** an Eventstream endpoint has a single topic, so in this mode every event is sent in the same envelope: `table`, `record_key`, `event_time` and `payload`, where `payload` is the original row as JSON. All six tables then fit in one Delta table, and splitting them out later is a `WHERE table = '...'`.
+- **Destination:** the `stream_events` table in `lh_raw`. Rows are written every 60 seconds or 5,000 events, whichever comes first.
+
+The definition (without any keys) is in [`fabric/es_toystore_events.json`](../fabric/es_toystore_events.json).
+
+**Test run, 8 Dec.** I replayed the first week of 2015 at one store hour per second (`--until 2015-01-08 --speed 3600 --bad-events 3`). That took about 3 minutes from the laptop. Every event arrived:
+
+| Table | Sent | In `stream_events` |
+|---|---|---|
+| website_pageviews | 15,758 | 15,758 |
+| website_sessions | 5,819 | 5,819 |
+| order_items | 605 + 1 broken | 606 |
+| orders | 454 + 1 broken | 455 |
+| order_item_refunds | 20 + 1 broken | 21 |
+| **Total** | **22,659** | **22,659** |
+
+![Event counts per table in stream_events](../fabric/eventstream_stream_events.jpg)
+
+The three broken events land too (one of them shows `not a date` as its time), because the Eventstream only carries events and doesn't check them. Checking happens on the way into the model, the same as the local incremental load.
+
+**Cost.** A running Eventstream takes capacity units even when nothing is flowing. After the test I paused it (Eventstream → Pause) and paused `adelcap`. To run it again: resume the capacity, resume the Eventstream, then run the producer.

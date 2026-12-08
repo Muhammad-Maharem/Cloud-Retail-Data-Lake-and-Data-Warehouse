@@ -1,0 +1,102 @@
+"""Toy Store incremental load: new events from Kafka -> ODS -> dbt (incremental) -> curated Parquet.
+
+Runs every 5 minutes. The Kafka consumer (docker compose service "consumer") keeps
+writing small CSV files to data/landing/; each run of this DAG:
+
+  check_new_data     stops the run early (tasks shown as skipped) if there is nothing to load
+  incremental_load   rules from dq_rules.py, then appends only the new rows to the ODS and
+                     moves the watermark (scripts/incremental_load.py)
+  dbt_run            incremental models: new order items are added, older items that just
+                     got a refund are rebuilt, dimension keys never change
+  dbt_test           all tests, including reconciliation and "every fact key resolves"
+  export_curated     writes the star schema to data/curated/ again
+  run_report         what this run did and where the watermark is now
+
+It needs an initial load first: trigger toystore_pipeline with {"source": "initial"}.
+
+You can also load straight from data/stream_source/ by watermark, without Kafka:
+    airflow dags trigger toystore_incremental --conf '{"from": "source", "until": "2015-02-01"}'
+"""
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import ShortCircuitOperator
+from airflow.sdk import DAG, Param
+
+PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
+DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
+ENV = {"DUCKDB_PATH": DB, "TOYSTORE_PROJECT_DIR": PROJECT, "DBT_PROFILES_DIR": f"{PROJECT}/dbt_project",
+       "DBT_SEND_ANONYMOUS_USAGE_STATS": "False", "PATH": os.environ.get("PATH", "")}
+DBT = f"cd {PROJECT}/dbt_project && dbt"
+
+
+def has_new_data(mode):
+    """True if there is something to load: landing files, or rows waiting for a late parent."""
+    if mode == "source":
+        return True
+    landing = Path(PROJECT) / "data" / "landing"
+    files = [f for f in landing.glob("*/*.csv") if f.parent.name != "_processed"]
+    if files:
+        print(f"{len(files)} landing files to load")
+        return True
+    import duckdb
+    if not Path(DB).exists():
+        print("no warehouse yet: run the initial load first")
+        return False
+    con = duckdb.connect(DB, read_only=True)
+    try:
+        waiting = con.execute("SELECT count(*) FROM ops.pending_records").fetchone()[0]
+    except duckdb.Error:
+        waiting = 0
+    con.close()
+    print(f"no landing files, {waiting} rows waiting for a parent")
+    return waiting > 0
+
+
+with DAG(
+    dag_id="toystore_incremental",
+    description="Every 5 minutes: load only the new Kafka events into the ODS and update the star schema",
+    start_date=datetime(2026, 12, 1),
+    schedule=timedelta(minutes=5),
+    catchup=False,
+    max_active_runs=1,
+    default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
+    params={"from": Param("landing", enum=["landing", "source"],
+                          description="landing = Kafka landing files, source = stream_source CSVs by watermark"),
+            "until": Param("", type="string", description="only with from=source: load up to this date")},
+    tags=["depi", "toystore", "incremental", "kafka"],
+) as dag:
+
+    check_new_data = ShortCircuitOperator(
+        task_id="check_new_data",
+        python_callable=has_new_data,
+        op_args=["{{ params['from'] }}"],
+    )
+
+    incremental_load = BashOperator(
+        task_id="incremental_load",
+        bash_command=(f"cd {PROJECT} && python scripts/incremental_load.py --from {{{{ params['from'] }}}} "
+                      "{% if params['until'] %}--until '{{ params['until'] }}'{% endif %} "
+                      '--run-id inc-{{ run_id | replace(":", "-") | replace("+", "") }}'),
+        env=ENV,
+    )
+
+    dbt_run = BashOperator(task_id="dbt_run", bash_command=f"{DBT} run", env=ENV)
+    dbt_test = BashOperator(task_id="dbt_test", bash_command=f"{DBT} test", env=ENV)
+    export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
+
+    run_report = BashOperator(
+        task_id="run_report",
+        bash_command=(f"cd {PROJECT} && python -c \""
+                      "import duckdb,os;"
+                      "c=duckdb.connect(os.environ['DUCKDB_PATH'],read_only=True);"
+                      "print(c.sql('select * from ops.load_log order by logged_at desc limit 6').df().to_string(index=False));"
+                      "print(c.sql('select * from ops.watermark order by table_name').df().to_string(index=False));"
+                      "print(c.sql('select count(*) rows_, round(sum(net_revenue_usd),2) net_revenue, count(distinct _run_id) load_runs "
+                      "from main_dwh.fact_order_items').df().to_string(index=False))\""),
+        env=ENV,
+    )
+
+    check_new_data >> incremental_load >> dbt_run >> dbt_test >> export_curated >> run_report
