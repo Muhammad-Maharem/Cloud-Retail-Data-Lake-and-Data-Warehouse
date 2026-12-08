@@ -33,26 +33,32 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
+
+from modeling import build_html
 
 HERE = Path(__file__).resolve().parent
 DB = os.environ.get("DUCKDB_PATH", str(HERE.parent / "data" / "warehouse" / "toystore.duckdb"))
 SNAPSHOT = HERE / "snapshot"
 LIVE = Path(DB).exists()
 
+# Everything the buttons open lives in the repo itself (docs/), nothing on outside services.
+REPO = "https://github.com/Muhammad-Maharem/Cloud-Retail-Data-Lake-and-Data-Warehouse"
 LINKS = {
-    "Presentation": "https://claude.ai/artifact/FhdYEDxrxZZAq198uJRbHg",
-    "Documentation": "https://claude.ai/artifact/PhD5yVq6JYATyt6BTR2DnT",
-    "GitHub": "https://github.com/Muhammad-Maharem/Cloud-Retail-Data-Lake-and-Data-Warehouse",
+    "Presentation": f"{REPO}/blob/main/docs/presentation.pdf",
+    "Documentation": f"{REPO}/blob/main/docs/documentation.md",
+    "GitHub": REPO,
 }
+DOCS = HERE.parent.parent / "docs"  # the same files, read from disk for the download buttons
 TEAM = "Seif · Mohamed · Nourhan · Kerlos · Mohamed · Adel"
 
 THEMES = {
     "light": dict(bg="#F3F1EB", card="#FFFFFF", side="#FBFAF7", line="#E3DFD5", text="#14213D",
                   muted="#5E6778", grid="#EDEAE3", soft="#EEF5F3", input="#FFFFFF",
                   shadow="0 1px 2px rgba(20,33,61,.06), 0 8px 24px rgba(20,33,61,.06)"),
-    "dark": dict(bg="#0B1220", card="#141E33", side="#0F182A", line="#22304B", text="#E8EDF5",
-                 muted="#97A6BC", grid="#1F2C45", soft="#122438", input="#18243C",
-                 shadow="0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25)"),
+    "dark": dict(bg="#050A16", card="rgba(11,20,40,.78)", side="#060D1D", line="rgba(56,189,248,.22)", text="#E6F6FF",
+                 muted="#8DA2C4", grid="rgba(56,189,248,.10)", soft="rgba(34,211,238,.07)", input="#0A1428",
+                 shadow="0 0 0 1px rgba(34,211,238,.06), 0 10px 30px rgba(0,0,0,.45)"),
 }
 NAVY, TEAL, AMBER, CORAL, SKY, VIOLET, OLIVE = "#14213D", "#1F7A70", "#E9A23B", "#D9594C", "#3F88C5", "#7B61C9", "#8A9A5B"
 SERIES = [TEAL, AMBER, SKY, CORAL, VIOLET, OLIVE]
@@ -62,10 +68,14 @@ st.set_page_config(page_title="Toy Store Data Platform", page_icon="🧸", layou
                    initial_sidebar_state="expanded")
 
 if "theme" not in st.session_state:
-    st.session_state.theme = "light"
+    st.session_state.theme = "dark"  # neon is the default look
 DARK = st.session_state.theme == "dark"
 T = THEMES[st.session_state.theme]
-ACC = "#6FD3C1" if DARK else TEAL
+if DARK:  # neon accents: cyan, amber, indigo, rose, violet, lime
+    NAVY, TEAL, AMBER, CORAL, SKY, VIOLET, OLIVE = "#0E1A33", "#22D3EE", "#FBBF24", "#FB7185", "#818CF8", "#C084FC", "#A3E635"
+    SERIES = [TEAL, VIOLET, AMBER, CORAL, SKY, OLIVE]
+GLOW = "rgba(34,211,238,.35)" if DARK else "rgba(31,122,112,.18)"
+ACC = TEAL
 
 st.markdown(f"""
 <style>
@@ -220,6 +230,112 @@ div[data-testid="stFormSubmitButton"] > button p {{ color: #FFFFFF; }}
 """, unsafe_allow_html=True)
 
 
+# ---------- motion and neon ----------
+# Entry animations run in both themes; the glow, glass and grid only in the neon (dark) theme.
+st.markdown(f"""
+<style>
+@keyframes enter {{ from {{ opacity: 0; transform: translateY(18px) scale(.985); filter: blur(3px); }}
+                    to {{ opacity: 1; transform: none; filter: none; }} }}
+@keyframes glowpulse {{ 0%,100% {{ box-shadow: 0 0 14px {GLOW}; }} 50% {{ box-shadow: 0 0 30px {GLOW}; }} }}
+@keyframes sheen {{ to {{ background-position: 200% center; }} }}
+@keyframes drift {{ to {{ background-position: 0 44px, 44px 0, 0 0, 0 0; }} }}
+@keyframes spin {{ to {{ transform: rotate(360deg); }} }}
+.hero, .kcard, .ins, .cmp, .sec, .order, [data-testid="stPlotlyChart"], [data-testid="stMetric"],
+[data-testid="stDataFrame"], .gate, .gate-stats {{ animation: enter .7s cubic-bezier(.2,.7,.2,1) both; }}
+.kgrid .kcard:nth-child(1) {{ animation-delay: .05s }} .kgrid .kcard:nth-child(2) {{ animation-delay: .1s }}
+.kgrid .kcard:nth-child(3) {{ animation-delay: .15s }} .kgrid .kcard:nth-child(4) {{ animation-delay: .2s }}
+.kgrid .kcard:nth-child(5) {{ animation-delay: .25s }} .kgrid .kcard:nth-child(6) {{ animation-delay: .3s }}
+.kgrid .kcard:nth-child(7) {{ animation-delay: .35s }} .kgrid .kcard:nth-child(8) {{ animation-delay: .4s }}
+.igrid .ins:nth-child(2) {{ animation-delay: .1s }} .igrid .ins:nth-child(3) {{ animation-delay: .2s }}
+.igrid .ins:nth-child(4) {{ animation-delay: .3s }}
+[data-testid="stPlotlyChart"] {{ animation-delay: .15s; transition: box-shadow .25s, border-color .25s, transform .25s; }}
+[data-testid="stPlotlyChart"]:hover {{ border-color: {TEAL}; box-shadow: 0 0 26px {GLOW}; }}
+.kcard:hover {{ box-shadow: 0 0 26px color-mix(in srgb, var(--c) 40%, transparent); border-color: var(--c); }}
+.ins, .cmp {{ transition: transform .2s, box-shadow .2s, border-color .2s; }}
+.ins:hover, .cmp:hover {{ transform: translateY(-3px); border-color: {TEAL}; box-shadow: 0 0 22px {GLOW}; }}
+
+/* sign-in gate */
+.gate {{ text-align: center; padding: 34px 28px 16px; margin-top: 18px; border-radius: 26px; position: relative;
+    background: {T['card']}; border: 1px solid {T['line']}; box-shadow: 0 0 40px {GLOW}; backdrop-filter: blur(10px); }}
+.gate .badge {{ display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; font-size: 11px;
+    font-weight: 700; letter-spacing: .18em; color: {TEAL} !important; border: 1px solid {TEAL}; box-shadow: 0 0 14px {GLOW}; }}
+.gate .live, .hero .live {{ display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3DDC97;
+    animation: pulse 2s infinite; }}
+.orb {{ position: relative; width: 96px; height: 96px; margin: 22px auto 10px; }}
+.orb .ring {{ position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: {TEAL};
+    border-right-color: {VIOLET}; animation: spin 3.2s linear infinite; filter: drop-shadow(0 0 6px {TEAL}); }}
+.orb .r2 {{ inset: 12px; animation-duration: 2.2s; animation-direction: reverse; border-top-color: {VIOLET}; border-right-color: {AMBER}; }}
+.orb .core {{ position: absolute; inset: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 26px;
+    background: radial-gradient(circle, {GLOW}, transparent 70%); }}
+.gate .gt {{ font-family: 'Space Grotesk', sans-serif; font-size: 50px; font-weight: 700; letter-spacing: .08em; line-height: 1;
+    background: linear-gradient(90deg, {TEAL}, {VIOLET}, {TEAL}); background-size: 200% auto; -webkit-background-clip: text;
+    background-clip: text; color: transparent !important; animation: sheen 4s linear infinite;
+    filter: drop-shadow(0 0 14px {GLOW}); }}
+.gate .gs {{ font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; letter-spacing: .32em; margin-top: 6px;
+    color: {T['text']} !important; }}
+.gate .gl {{ font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: {T['muted']} !important; margin-top: 10px; }}
+.gate-stats {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; animation-delay: .2s; }}
+.gate-stats div {{ text-align: center; border: 1px solid {T['line']}; border-radius: 14px; padding: 10px; background: {T['card']}; }}
+.gate-stats b {{ display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; color: {TEAL} !important; }}
+.gate-stats span {{ font-size: 12px; color: {T['muted']} !important; }}
+.gate-team {{ text-align: center; font-size: 12.5px; color: {T['muted']} !important; margin-top: 14px; letter-spacing: .04em; }}
+[data-testid="stForm"] {{ border: 1px solid {T['line']} !important; border-radius: 18px !important; background: {T['card']} !important;
+    box-shadow: 0 0 24px {GLOW}; animation: enter .7s .1s both; }}
+[data-testid="stForm"] input {{ height: 46px; font-size: 15px; }}
+div[data-testid="stFormSubmitButton"] > button {{ background: linear-gradient(90deg, {TEAL}, {VIOLET}) !important; letter-spacing: .12em;
+    box-shadow: 0 0 22px {GLOW}; transition: transform .15s, box-shadow .15s; }}
+div[data-testid="stFormSubmitButton"] > button:hover {{ transform: translateY(-1px); box-shadow: 0 0 34px {GLOW}; }}
+div[data-testid="stFormSubmitButton"] > button p {{ color: {'#04111F' if DARK else '#FFFFFF'} !important; font-weight: 800; }}
+</style>
+""", unsafe_allow_html=True)
+
+if DARK:
+    st.markdown(f"""
+<style>
+.stApp {{ background:
+    linear-gradient(rgba(56,189,248,.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56,189,248,.045) 1px, transparent 1px),
+    radial-gradient(900px 500px at 8% -5%, rgba(168,85,247,.18), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(34,211,238,.14), transparent 60%), {T['bg']};
+    background-size: 44px 44px, 44px 44px, auto, auto; animation: drift 9s linear infinite; }}
+[data-testid="stHeader"] {{ background: transparent; }}
+[data-testid="stSidebar"] {{ background: linear-gradient(180deg, #071022, #050A16); border-right: 1px solid {T['line']};
+    box-shadow: 4px 0 30px rgba(34,211,238,.06); }}
+.side-brand .logo {{ background: linear-gradient(135deg, {TEAL}, {VIOLET}); box-shadow: 0 0 18px {GLOW}; }}
+.side-h {{ color: {TEAL} !important; text-shadow: 0 0 10px {GLOW}; }}
+.hero {{ background: linear-gradient(120deg, rgba(14,26,51,.85), rgba(10,18,38,.9)) padding-box,
+    linear-gradient(90deg, {TEAL}, {VIOLET}, {AMBER}, {TEAL}) border-box; border: 1.5px solid transparent;
+    background-size: auto, 300% 100%; animation: enter .7s both, sheen 8s linear infinite; box-shadow: 0 0 40px rgba(34,211,238,.18); }}
+.hero .t {{ background: linear-gradient(90deg, #FFFFFF, {TEAL}, {VIOLET}); -webkit-background-clip: text; background-clip: text;
+    color: transparent !important; filter: drop-shadow(0 0 12px {GLOW}); letter-spacing: .02em; }}
+.hero .k {{ color: {TEAL} !important; text-shadow: 0 0 10px {GLOW}; }}
+.hero .pill {{ background: rgba(34,211,238,.06); border-color: rgba(34,211,238,.3); }}
+.kcard {{ backdrop-filter: blur(8px); }}
+.kcard:before {{ box-shadow: 0 0 14px var(--c); }}
+.kcard .v {{ text-shadow: 0 0 18px color-mix(in srgb, var(--c) 55%, transparent); }}
+.kcard .ic {{ box-shadow: 0 0 12px color-mix(in srgb, var(--c) 45%, transparent); }}
+.sec .k {{ color: {VIOLET} !important; text-shadow: 0 0 10px rgba(192,132,252,.5); }}
+.sec .t {{ background: linear-gradient(90deg, {T['text']}, {TEAL}); -webkit-background-clip: text; background-clip: text;
+    color: transparent !important; }}
+.ins {{ background: linear-gradient(160deg, rgba(34,211,238,.08), rgba(168,85,247,.06)); }}
+.ins .a {{ color: {TEAL} !important; }}
+.stTabs [data-baseweb="tab-list"] {{ background: rgba(10,20,40,.7); backdrop-filter: blur(8px); }}
+.stTabs [aria-selected="true"] {{ background: linear-gradient(90deg, {TEAL}, {VIOLET}) !important; box-shadow: 0 0 20px {GLOW}; }}
+.stTabs [aria-selected="true"] p {{ color: #04111F !important; font-weight: 800; }}
+div.stButton button, div.stDownloadButton button, a[data-testid^="stBaseLinkButton"] {{
+    background: rgba(10,20,40,.7); border: 1px solid rgba(34,211,238,.35); }}
+div.stButton button:hover, div.stDownloadButton button:hover, a[data-testid^="stBaseLinkButton"]:hover {{
+    box-shadow: 0 0 20px {GLOW}; color: {TEAL}; border-color: {TEAL}; }}
+div.stButton button[kind="primary"], div.stDownloadButton button[kind="primary"] {{
+    background: linear-gradient(90deg, {TEAL}, {VIOLET}); box-shadow: 0 0 18px {GLOW}; }}
+div.stButton button[kind="primary"] p, div.stDownloadButton button[kind="primary"] p {{ color: #04111F !important; font-weight: 800; }}
+[data-testid="stPlotlyChart"], [data-testid="stMetric"] {{ backdrop-filter: blur(8px); }}
+[data-baseweb="tag"] {{ background: linear-gradient(90deg, rgba(34,211,238,.85), rgba(168,85,247,.85)) !important; }}
+[data-baseweb="tag"] span {{ color: #04111F !important; font-weight: 700; }}
+.gate-bg {{ display: none; }}
+</style>""", unsafe_allow_html=True)
+
+
 # ---------- sign-in ----------
 def credentials():
     try:
@@ -240,36 +356,24 @@ def links_row(short=False):
 
 creds = credentials()
 if creds and not st.session_state.get("signed_in"):
-    st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-    left, gap, right = st.columns([1.2, 0.08, 0.9])
-    with left:
+    st.markdown('<div class="gate-bg"></div>', unsafe_allow_html=True)
+    top = st.columns([1.2, 3, 1.2])
+    top[0].link_button("📽  Presentation (PDF)", LINKS["Presentation"], width="stretch")
+    top[2].link_button("📘  Documentation", LINKS["Documentation"], width="stretch")
+    _, mid, _ = st.columns([1, 1.15, 1])
+    with mid:
         st.markdown(f"""
-        <div class="panel">
-          <div class="kicker">DEPI · Data Engineering track</div>
-          <div class="bt">Toy Store<br>Data Platform</div>
-          <div class="lead">Three years of an online toy store's sessions, orders and refunds, built into a
-          star schema twice: on Microsoft Fabric in the cloud, and on Airflow, Kafka, dbt and DuckDB
-          locally. Both builds return the same numbers.</div>
-          <div class="stats">
-            <div class="stat"><b>40,025</b><span>order items</span></div>
-            <div class="stat"><b>$1.85M</b><span>net revenue</span></div>
-            <div class="stat"><b>300 / 300</b><span>bad rows caught</span></div>
-          </div>
-          <div class="feat">
-            <span>📈 Trends and a 3-month forecast</span><span>🧸 Product mix and bundles</span>
-            <span>📣 Channel funnel and sources</span><span>🕒 Weekday × hour patterns</span>
-            <span>⚖️ Year vs year comparison</span><span>🛡️ Pipeline health checks</span>
-          </div>
-          <div class="team">{TEAM}</div>
+        <div class="gate">
+          <div class="badge"><span class="live"></span>TEAM ACCESS · DEPI</div>
+          <div class="orb"><div class="ring r1"></div><div class="ring r2"></div><div class="core">🧸</div></div>
+          <div class="gt">TOY STORE</div>
+          <div class="gs">DATA PLATFORM</div>
+          <div class="gl">Fabric · Airflow · Kafka · dbt · DuckDB</div>
         </div>""", unsafe_allow_html=True)
-    with right:
-        st.markdown("<div style='height:90px'></div>", unsafe_allow_html=True)
-        st.markdown('<div class="signin"><h2>Welcome back 👋</h2><p>Sign in with the account the team gave you.</p></div>',
-                    unsafe_allow_html=True)
         with st.form("signin", clear_on_submit=False):
-            user = st.text_input("Username", placeholder="Your username")
-            pwd = st.text_input("Password", type="password", placeholder="••••••••")
-            ok = st.form_submit_button("Open the dashboard  →", width="stretch")
+            user = st.text_input("Username", placeholder="Username", label_visibility="collapsed")
+            pwd = st.text_input("Password", type="password", placeholder="Password", label_visibility="collapsed")
+            ok = st.form_submit_button("ENTER THE DASHBOARD  →", width="stretch")
         if ok:
             if hmac.compare_digest(user.strip(), creds[0]) and hmac.compare_digest(pwd, creds[1]):
                 st.session_state["signed_in"] = True
@@ -277,9 +381,10 @@ if creds and not st.session_state.get("signed_in"):
                 st.rerun()
             else:
                 st.error("Wrong username or password.")
-        st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
-        st.caption("About the project")
-        links_row()
+        st.markdown(f"""<div class="gate-stats">
+          <div><b>40,025</b><span>order items</span></div><div><b>$1.85M</b><span>net revenue</span></div>
+          <div><b>300/300</b><span>bad rows caught</span></div></div>
+          <div class="gate-team">{TEAM}</div>""", unsafe_allow_html=True)
     st.stop()
 
 
@@ -385,7 +490,7 @@ with st.sidebar:
     st.markdown(f"""<div class="side-brand"><div class="logo">🧸</div><div><b>Toy Store</b>
     <span>{'Live warehouse' if LIVE else 'Online snapshot'}</span></div></div>""", unsafe_allow_html=True)
     c1, c2 = st.columns(2)
-    c1.button("☀️ Light" if DARK else "🌙 Dark", on_click=toggle_theme, width="stretch")
+    c1.button("☀️ Light" if DARK else "✨ Neon", on_click=toggle_theme, width="stretch")
     c2.button("↺ Reset", on_click=reset_filters, width="stretch", help="Reset all filters")
     st.markdown('<span class="side-h">📅 Date range</span>', unsafe_allow_html=True)
     st.date_input("From", key="date_from", min_value=FIRST, max_value=LAST)
@@ -400,6 +505,15 @@ with st.sidebar:
     st.markdown('<span class="side-h">↩ Item status</span>', unsafe_allow_html=True)
     st.multiselect("Status", STATUSES, key="f_status", label_visibility="collapsed")
     st.caption("An empty box means all values.")
+    files = [("📽 Presentation (PDF)", "presentation.pdf", "application/pdf"),
+             ("📘 Documentation (PDF)", "documentation.pdf", "application/pdf"),
+             ("📝 Documentation (Markdown)", "documentation.md", "text/markdown")]
+    if any((DOCS / name).exists() for _, name, _ in files):
+        st.markdown('<span class="side-h">📁 Project files</span>', unsafe_allow_html=True)
+        for label, name, mime in files:
+            if (DOCS / name).exists():
+                st.download_button(label, (DOCS / name).read_bytes(), file_name=name, mime=mime, width="stretch",
+                                   key=f"dl_{name}")
     if creds:
         st.markdown('<span class="side-h">👤 Account</span>', unsafe_allow_html=True)
         st.caption(f"Signed in as **{st.session_state.get('user', creds[0])}**")
@@ -506,6 +620,7 @@ def style(fig, height=340, title=None):
                       colorway=SERIES)
     fig.update_xaxes(showgrid=False, linecolor=T["line"], automargin=True)
     fig.update_yaxes(gridcolor=T["grid"], zerolinecolor=T["grid"], automargin=True)
+    fig.update_traces(selector=dict(type="heatmap"), textfont=dict(color=T["text"]))
     return fig
 
 
@@ -623,7 +738,7 @@ html = "".join(f"""<div class="kcard" style="--c:{c}"><div class="top"><div clas
 {spark(MF[col].tolist() if len(MF) else [], c)}</div>""" for h, ic, v, sub, col, c, up in cards)
 st.markdown(f'<div class="kgrid">{html}</div>', unsafe_allow_html=True)
 
-tabs = st.tabs(["📊 Overview", "🧸 Products", "📣 Channels", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer", "🛡️ Pipeline"])
+tabs = st.tabs(["📊 Overview", "🧸 Products", "📣 Channels", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer", "🧬 Modeling", "🛡️ Pipeline"])
 
 # ======================= Overview =======================
 with tabs[0]:
@@ -968,8 +1083,32 @@ with tabs[5]:
         · {r.device} · {r.channel} ({r.source})<ul style="margin:8px 0 4px 0">{lines}</ul>
         Net <b>${one.net.sum():,.2f}</b> · margin ${one.margin.sum():,.2f}</div>""", unsafe_allow_html=True)
 
-# ======================= Pipeline =======================
+# ======================= Modeling =======================
 with tabs[6]:
+    rows_in = q("SELECT table_name, SUM(rows_loaded) n FROM ops.load_log GROUP BY 1").set_index("table_name")["n"]
+    n = lambda t: f"{int(rows_in.get(t, 0)):,}"
+    rejected = int(q("SELECT COUNT(*) n FROM dq.rejected_records")["n"].iloc[0])
+    layers = [
+        ("Source files", "6 CSV exports", f"website_sessions {n('website_sessions')}, pageviews {n('website_pageviews')}, "
+         f"orders {n('orders')}, items {n('order_items')}, refunds {n('order_item_refunds')}, products {n('products')}."),
+        ("Kafka", "5 topics × 3 partitions", "The 2015 rows replayed as events, keyed by record id. The consumer writes "
+         "batches to data/landing and commits offsets only after the file is safe."),
+        ("Quality gate", "15 rule codes", f"5 rules fix a row and log it, 10 reject it into dq.rejected_records "
+         f"({rejected:,} rejected so far). 300/300 planted problems caught in the regression test."),
+        ("ODS", "6 tables in DuckDB", "Validated rows with lineage columns _run_id, _source_file and _loaded_at, "
+         "a watermark per table and late parents held in ops.pending_records."),
+        ("dbt staging", "6 views", "stg_* models clean names and types over the ODS tables, with not_null and unique tests."),
+        ("dbt marts", "1 fact + 5 dims", "fact_order_items is incremental (delete+insert on order_item_id); "
+         "dim_traffic and dim_device are append-only."),
+        ("Serving", "This dashboard", "Streamlit + Plotly read the marts directly, or this Parquet snapshot online. "
+         "Power BI reads the same model in Fabric."),
+    ]
+    palette = dict(c1=TEAL, c2=AMBER, c3=SKY if DARK else NAVY, c4=VIOLET, c5=CORAL, glow=GLOW)
+    theme_for_html = dict(T, card=("#0B1428" if DARK else T["card"]))
+    components.html(build_html(theme_for_html, palette, layers), height=1340, scrolling=True)
+
+# ======================= Pipeline =======================
+with tabs[7]:
     section("Trust", "Pipeline health",
             "Every row that comes in is accounted for: loaded, rejected, a duplicate, or waiting.")
     log = q("""SELECT load_type, COUNT(DISTINCT run_id) runs, SUM(rows_in) rows_in, SUM(rows_loaded) loaded,

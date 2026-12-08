@@ -15,6 +15,9 @@ The project is built twice, on purpose. Once in the cloud on Microsoft Fabric an
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions. On every push it unzips the data, runs the data-quality regression test, builds and tests the star schema with dbt, checks the headline numbers, and replays the incremental + Kafka path in memory. A second job checks the Fabric pipeline, Eventstream and notebook definitions and that no keys were committed. |
 | `Toy Store E-Commerce Database.zip` | The source CSVs |
 | `DEPI_Project_Documentation.pdf` | The project documentation (requirements, design, data-quality rules) |
+| [`docs/presentation.pdf`](docs/presentation.pdf) | The project presentation (30 slides) |
+| [`docs/documentation.md`](docs/documentation.md) · [PDF](docs/documentation.pdf) | Full technical documentation: architecture, both builds, data flow, modeling, data quality, dashboards, tool choices, tests |
+| Online dashboard | [toystore-depi.streamlit.app](https://toystore-depi.streamlit.app) (sign-in), built from `local/dashboard/` |
 
 ## The cloud build in one picture
 
