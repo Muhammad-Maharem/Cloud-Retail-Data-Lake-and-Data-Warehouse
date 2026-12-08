@@ -19,9 +19,9 @@ jobs:
       DBT_PROFILES_DIR: ${{ github.workspace }}/local/dbt_project
       DBT_SEND_ANONYMOUS_USAGE_STATS: "False"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -70,7 +70,7 @@ jobs:
     name: Cloud definitions (Fabric pipeline, Eventstream, notebooks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: JSON files and notebooks parse
         run: |
@@ -82,7 +82,7 @@ jobs:
       - name: No keys committed
         run: |
           if grep -rInE "SharedAccessKey=|AccountKey=|sv=20[0-9]{2}-|Bearer [A-Za-z0-9._-]{20,}" \
-               --exclude-dir=.git .; then
+               --exclude-dir=.git --exclude-dir=.github .; then
             echo "Found something that looks like a key. Remove it and rotate it."; exit 1
           fi
           echo "no keys found"
