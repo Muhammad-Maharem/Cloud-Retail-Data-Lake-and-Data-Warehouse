@@ -32,9 +32,31 @@ DIMS = [
 ]
 
 
+# Conceptual model: business entities and how they relate (no keys, no types)
+CONCEPT = [
+    [("Visitor", "a user on the site"), ("Session", "one visit, from a channel, on a device"),
+     ("Pageview", "each page seen in the visit")],
+    [("Session", "may place one"), ("Order", "contains one or more"), ("Order item", "is one"), ("Product", "4 toys")],
+    [("Order item", "may receive one"), ("Refund", "part or full amount back")],
+]
+CONCEPT_LINKS = ["starts", "has", "places", "contains", "is a", "may get"]
+
+# Physical model: what dbt builds in DuckDB (schema main_dwh) and the Fabric Warehouse
+PHYSICAL = [
+    ("fact_order_items", 40025, "order_item_id BIGINT", "incremental · delete+insert on order_item_id", "fact"),
+    ("dim_date", 1092, "date_key INTEGER (yyyymmdd)", "table", "dim"),
+    ("dim_time", 1440, "time_key INTEGER (hhmm)", "table · one row per minute", "dim"),
+    ("dim_product", 4, "product_key BIGINT", "table", "dim"),
+    ("dim_traffic", 9, "traffic_key BIGINT surrogate", "incremental · append-only, keys never change", "dim"),
+    ("dim_device", 2, "device_key BIGINT surrogate", "incremental · append-only", "dim"),
+    ("mart_customer_rfm", 31696, "user_id BIGINT", "table · one row per customer, RFM scores and segment", "mart"),
+    ("snap_products", 4, "dbt_scd_id (product_id + version)", "dbt snapshot · SCD Type 2, check on product_name", "snap"),
+]
+
+
 def build_html(theme: dict, colors: dict, layers: list) -> str:
     """theme: bg/card/line/text/muted; colors: c1..c5 accents; layers: list of (title, sub, detail) for the journey."""
-    data = json.dumps({"fact": FACT, "dims": DIMS, "layers": layers})
+    data = json.dumps({"fact": FACT, "dims": DIMS, "layers": layers, "concept": CONCEPT, "physical": PHYSICAL})
     t, c = theme, colors
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <style>
@@ -89,6 +111,39 @@ path.flow{{fill:none;stroke:var(--c1);stroke-width:2;stroke-dasharray:4 12;anima
 .mini{{border:1px solid var(--line);border-radius:14px;padding:12px 14px;opacity:0;animation:rise .6s ease-out forwards;transition:all .2s}}
 .mini:hover{{border-color:var(--c3);box-shadow:0 0 18px var(--glow);transform:translateY(-3px)}}
 .mini b{{font-family:'Space Grotesk',sans-serif;font-size:15px;color:var(--c3)}} .mini p{{margin:5px 0 0;font-size:12.5px;color:var(--muted);line-height:1.45}}
+/* model level switch */
+.levels{{display:flex;gap:8px;margin:0 0 14px}}
+.levels button{{font:600 13px Inter,sans-serif;letter-spacing:.06em;padding:8px 16px;border-radius:999px;cursor:pointer;
+  color:var(--muted);background:transparent;border:1px solid var(--line);transition:all .2s}}
+.levels button.on{{color:#04111F;background:linear-gradient(90deg,var(--c1),var(--c4));border-color:transparent;box-shadow:0 0 16px var(--glow)}}
+.level{{display:none}} .level.on{{display:block;animation:rise .5s ease-out}}
+/* conceptual */
+.chain{{display:flex;align-items:center;gap:10px;margin:12px 0;flex-wrap:wrap}}
+.ent{{flex:1;min-width:150px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:rgba(255,255,255,.025);
+  opacity:0;animation:rise .55s ease-out forwards;transition:all .2s;cursor:default}}
+.ent b{{font-family:'Space Grotesk',sans-serif;font-size:17px;display:block}} .ent span{{color:var(--muted);font-size:12.5px}}
+.ent.key{{border-color:var(--c1);box-shadow:0 0 18px var(--glow)}} .ent.key b{{color:var(--c1)}}
+.ent:hover{{transform:translateY(-3px);border-color:var(--c2)}}
+.concept.focus .ent{{opacity:.3!important}} .concept.focus .ent.same{{opacity:1!important;border-color:var(--c2);box-shadow:0 0 18px var(--glow)}}
+.arrow{{position:relative;width:46px;height:2px;background:var(--line);flex:0 0 46px;overflow:visible}}
+.arrow:after{{content:"";position:absolute;right:-1px;top:-4px;border-left:8px solid var(--c1);border-top:5px solid transparent;border-bottom:5px solid transparent}}
+.arrow i{{position:absolute;top:-1px;left:0;width:8px;height:4px;border-radius:2px;background:var(--c1);box-shadow:0 0 8px var(--c1);animation:move 1.3s linear infinite}}
+@keyframes move{{from{{left:0}}to{{left:38px}}}}
+.measure{{margin-top:14px;padding:12px 16px;border-left:3px solid var(--c2);border-radius:8px;background:rgba(255,255,255,.03);font-size:14px}}
+/* physical */
+.ptab{{width:100%;border-collapse:separate;border-spacing:0 6px;font-size:13px}}
+.ptab th{{text-align:left;color:var(--muted);font-weight:600;font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;padding:4px 10px}}
+.ptab td{{padding:10px;background:rgba(255,255,255,.025);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}}
+.ptab td:first-child{{border-left:1px solid var(--line);border-radius:10px 0 0 10px;font-family:'JetBrains Mono',monospace;color:var(--c3)}}
+.ptab td:last-child{{border-right:1px solid var(--line);border-radius:0 10px 10px 0}}
+.ptab tr{{opacity:0;animation:rise .5s ease-out forwards;transition:transform .2s}} .ptab tr:hover td{{border-color:var(--c1);background:rgba(34,211,238,.06)}}
+.ptab .mono{{font-family:'JetBrains Mono',monospace;font-size:12px}}
+.bar{{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--c1),var(--c4));box-shadow:0 0 10px var(--glow);width:0;
+  animation:grow 1.1s ease-out forwards}}
+@keyframes grow{{to{{width:var(--w)}}}}
+.kind{{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-radius:6px;padding:2px 7px;border:1px solid currentColor}}
+.kind.fact{{color:var(--c1)}} .kind.dim{{color:var(--c3)}} .kind.mart{{color:var(--c2)}} .kind.snap{{color:var(--c4)}}
+.facts3{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}}
 @keyframes rise{{from{{opacity:0;transform:translateY(14px)}}to{{opacity:1;transform:none}}}}
 @keyframes dash{{to{{stroke-dashoffset:-32}}}}
 @media (max-width:900px){{.journey{{grid-template-columns:repeat(2,1fr)}} .card-row{{grid-template-columns:1fr 1fr}}
@@ -98,13 +153,30 @@ path.flow{{fill:none;stroke:var(--c1);stroke-width:2;stroke-dasharray:4 12;anima
 <div class="d">The dots show rows moving through the layers. Hover a step to see what happens there.</div>
 <div class="journey" id="journey"><svg id="jsvg"></svg></div></div>
 
-<div class="wrap"><div class="k">Star schema</div><div class="t">One fact at the grain of one order item, five dimensions</div>
-<div class="d">Hover a table: its key, the matching foreign key in the fact and the join between them light up.</div>
+<div class="wrap"><div class="k">Data modeling</div><div class="t">Conceptual → logical → physical</div>
+<div class="d">The same model at three levels: what the business means, how the tables relate, and how they are stored.</div>
+<div class="levels"><button data-l="concept">1 · Conceptual</button><button data-l="logical" class="on">2 · Logical (star schema)</button>
+<button data-l="physical">3 · Physical</button></div>
+
+<div class="level concept" id="lv-concept"><div class="concept" id="concept"></div>
+<div class="measure">The thing we measure is the <b>order item</b>: what was sold, for how much, through which channel,
+and whether it came back. No keys or types here: only the business entities and how they relate, agreed with the
+business questions before any SQL. Hover an entity to follow it across the chains.</div></div>
+
+<div class="level physical" id="lv-physical"><table class="ptab" id="ptab"><tr><th>Table</th><th>Kind</th><th>Rows</th><th></th>
+<th>Key</th><th>Built as (dbt)</th></tr></table>
+<div class="facts3"><div class="mini"><b>Money</b><p>DECIMAL(12,2), never float, so totals match to the cent.</p></div>
+<div class="mini"><b>Where it lives</b><p>DuckDB schema main_dwh locally; Delta tables in the Fabric Warehouse wh_toystore in the cloud.</p></div>
+<div class="mini"><b>Lineage columns</b><p>_run_id, _source_file and _loaded_at (UTC) on every loaded row.</p></div></div></div>
+
+<div class="level logical on" id="lv-logical">
+<div class="d" style="margin-bottom:8px">One fact at the grain of one order item, five dimensions. Hover a table: its key, the matching
+foreign key in the fact and the join between them light up.</div>
 <div class="star" id="star"><svg id="ssvg"></svg>
 <div class="legend"><div><span class="dot" style="background:var(--c2)"></span><b>PK</b> primary key</div>
 <div><span class="dot" style="background:var(--c1)"></span><b>FK</b> foreign key to a dimension</div>
 <div><span class="dot" style="background:var(--text)"></span><b>Measures</b> money is DECIMAL(12,2)</div>
-<div><span class="dot" style="background:var(--muted)"></span>degenerate keys and attributes</div></div></div></div>
+<div><span class="dot" style="background:var(--muted)"></span>degenerate keys and attributes</div></div></div></div></div>
 
 <div class="wrap"><div class="k">Why this shape</div><div class="t">Modeling decisions</div>
 <div class="card-row">
@@ -166,6 +238,28 @@ function clear(){{S.classList.remove('focus');S.querySelectorAll('.on,.hot').for
 S.querySelectorAll('.tbl').forEach(t=>{{t.addEventListener('mouseenter',()=>{{const n=t.dataset.name;
  focus(n===f.name?[f.name,...D.dims.map(d=>d.name)]:[f.name,n]);}});t.addEventListener('mouseleave',clear);}});
 fact.querySelectorAll('li.fk').forEach(li=>{{li.addEventListener('mouseenter',e=>{{e.stopPropagation();focus([f.name,li.dataset.ref]);}});}});
+// ---------- conceptual ----------
+const C=document.getElementById('concept');let n=0;
+D.concept.forEach(chain=>{{const row=document.createElement('div');row.className='chain';
+ chain.forEach((e,i)=>{{if(i){{const a=document.createElement('div');a.className='arrow';a.innerHTML='<i></i>';row.appendChild(a);}}
+  const el=document.createElement('div');el.className='ent'+(['Order item','Order','Session'].includes(e[0])?' key':'');
+  el.dataset.name=e[0];el.style.animationDelay=(n++*0.07)+'s';el.innerHTML=`<b>${{e[0]}}</b><span>${{e[1]}}</span>`;row.appendChild(el);}});
+ C.appendChild(row);}});
+C.querySelectorAll('.ent').forEach(el=>{{el.addEventListener('mouseenter',()=>{{C.classList.add('focus');
+ C.querySelectorAll('.ent').forEach(o=>o.classList.toggle('same',o.dataset.name===el.dataset.name));}});
+ el.addEventListener('mouseleave',()=>{{C.classList.remove('focus');C.querySelectorAll('.same').forEach(o=>o.classList.remove('same'));}});}});
+// ---------- physical ----------
+const PT=document.getElementById('ptab');const maxLog=Math.log10(Math.max(...D.physical.map(r=>r[1])));
+D.physical.forEach((r,i)=>{{const tr=document.createElement('tr');tr.style.animationDelay=(i*0.07)+'s';
+ const w=Math.max(4,Math.log10(Math.max(r[1],1))/maxLog*100);
+ tr.innerHTML=`<td>${{r[0]}}</td><td><span class="kind ${{r[4]}}">${{r[4]}}</span></td><td>${{r[1].toLocaleString('en-US')}}</td>
+ <td style="width:170px"><div class="bar" style="--w:${{w}}%;animation-delay:${{0.3+i*0.07}}s"></div></td>
+ <td class="mono">${{r[2]}}</td><td>${{r[3]}}</td>`;PT.appendChild(tr);}});
+// ---------- level switch ----------
+document.querySelectorAll('.levels button').forEach(b=>b.addEventListener('click',()=>{{
+ document.querySelectorAll('.levels button').forEach(x=>x.classList.toggle('on',x===b));
+ document.querySelectorAll('.level').forEach(l=>l.classList.toggle('on',l.id==='lv-'+b.dataset.l));
+ if(b.dataset.l==='logical')setTimeout(drawStar,60);}}));
 function draw(){{drawJourney();drawStar();}}
 window.addEventListener('resize',draw);setTimeout(draw,700);setTimeout(draw,1500);
 </script></body></html>"""

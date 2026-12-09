@@ -1275,7 +1275,7 @@ with T_MOD:
     ]
     palette = dict(c1=TEAL, c2=AMBER, c3=SKY if DARK else NAVY, c4=VIOLET, c5=CORAL, glow=GLOW)
     theme_for_html = dict(T, card=("#0B1428" if DARK else T["card"]))
-    components.html(build_html(theme_for_html, palette, layers), height=1340, scrolling=True)
+    components.html(build_html(theme_for_html, palette, layers), height=1580, scrolling=True)
 
 # ======================= Pipeline =======================
 with T_PIPE:
