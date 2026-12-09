@@ -12,7 +12,7 @@ variable "location" {
 variable "resource_group_name" {
   description = "Resource group that holds everything below."
   type        = string
-  default     = "rg-toystore-depi"
+  default     = "adelmohamedrg"
 }
 
 variable "storage_account_name" {

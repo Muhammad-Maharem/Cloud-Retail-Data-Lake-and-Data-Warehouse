@@ -4,7 +4,7 @@ What we first created by hand in the Azure portal for the cloud build, written a
 
 | Resource | What for |
 |---|---|
-| Resource group `rg-toystore-depi` | holds everything below |
+| Resource group `adelmohamedrg` | holds everything below |
 | Storage account `adelstorge10rg` (ADLS Gen2, hierarchical namespace) | the data lake |
 | Containers `raw`, `processed`, `curated` | the three zones `nb_03_adls_zones` writes to |
 | Fabric capacity `adelcap` (F2) | runs the Fabric workspace `toy-store-project` |

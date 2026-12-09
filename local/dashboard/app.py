@@ -24,6 +24,7 @@ Pages (tabs):
 import hmac
 import json
 import os
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -41,7 +42,24 @@ from modeling import build_html
 HERE = Path(__file__).resolve().parent
 DB = os.environ.get("DUCKDB_PATH", str(HERE.parent / "data" / "warehouse" / "toystore.duckdb"))
 SNAPSHOT = HERE / "snapshot"
-LIVE = Path(DB).exists()
+HAS_DB = Path(DB).exists()
+
+
+def warehouse_free(tries=4, wait=1.0):
+    """The warehouse can be read unless Airflow is writing to it right now (DuckDB lets one
+    process write, and nobody read, while that happens). Try a few times before giving up."""
+    for _ in range(tries):
+        try:
+            duckdb.connect(DB, read_only=True).close()
+            return True
+        except duckdb.IOException:
+            time.sleep(wait)
+    return False
+
+
+# LIVE: read the warehouse. BUSY: it exists but a load is writing to it, so show the snapshot for now.
+LIVE = HAS_DB and warehouse_free()
+BUSY = HAS_DB and not LIVE
 
 # Everything the buttons open lives in the repo itself (docs/), nothing on outside services.
 REPO = "https://github.com/Muhammad-Maharem/Cloud-Retail-Data-Lake-and-Data-Warehouse"
@@ -392,8 +410,7 @@ if creds and not st.session_state.get("signed_in"):
 # ---------- data ----------
 @st.cache_resource
 def connection():
-    if LIVE:
-        return None
+    """The Parquet snapshot as views: what the online app reads, and the fallback while a load runs."""
     con = duckdb.connect()
     for f in SNAPSHOT.glob("*.parquet"):
         schema, table = f.stem.split(".", 1)
@@ -403,14 +420,23 @@ def connection():
 
 
 @st.cache_data(ttl=60)
-def q(sql):
-    if LIVE:
-        con = duckdb.connect(DB, read_only=True)
-        try:
-            return con.sql(sql).df()
-        finally:
-            con.close()
+def _q(sql, live):
+    if live:
+        for _ in range(5):
+            try:
+                con = duckdb.connect(DB, read_only=True)
+            except duckdb.IOException:  # a load started meanwhile: wait a moment
+                time.sleep(1)
+                continue
+            try:
+                return con.sql(sql).df()
+            finally:
+                con.close()
     return connection().sql(sql).df()
+
+
+def q(sql):
+    return _q(sql, LIVE)
 
 
 CHANNEL = """CASE WHEN s.website_session_id IS NULL THEN 'Unknown'
@@ -425,7 +451,7 @@ SOURCE = """CASE WHEN s.website_session_id IS NULL THEN 'unknown'
 
 
 @st.cache_data(ttl=60)
-def items():
+def items(live):
     """One row per order item, already joined to its date, time, product, device, channel and source."""
     df = q(f"""SELECT f.order_id, d.date_day, f.order_time_key, p.product_name AS product, v.device_type AS device,
                       {CHANNEL} AS channel, {SOURCE} AS source,
@@ -446,7 +472,7 @@ def items():
 
 
 @st.cache_data(ttl=60)
-def sessions_daily():
+def sessions_daily(live):
     """Sessions, orders and order revenue per day, channel and source (for funnels and conversion)."""
     df = q(f"""SELECT CAST(s.created_at AS DATE) AS day, {CHANNEL} AS channel, {SOURCE} AS source,
                       COUNT(*) AS sessions, COUNT(o.order_id) AS orders, COALESCE(SUM(o.price_usd), 0) AS revenue
@@ -456,7 +482,10 @@ def sessions_daily():
     return df
 
 
-data = items()
+if BUSY:
+    st.info("⏳ Airflow is loading new data into the warehouse right now, so this page shows the last snapshot. "
+            "It switches back to live data by itself in a few seconds: press R to refresh.")
+data = items(LIVE)
 FIRST, LAST = min(data.date_day), max(data.date_day)
 PRODUCTS = sorted(data["product"].unique())
 DEVICES = sorted(data["device"].unique())
@@ -534,7 +563,7 @@ def apply_filters(df, start, end):
 
 
 f = apply_filters(data, d_from, d_to)
-S_ALL = sessions_daily()
+S_ALL = sessions_daily(LIVE)
 s = S_ALL[(S_ALL.day >= d_from) & (S_ALL.day <= d_to) & S_ALL["channel"].isin(pick["f_channel"])]
 
 
@@ -1034,7 +1063,10 @@ def ask_run(sql):
     again, so Airflow can keep loading; file access is off and settings are locked either way."""
     if not LIVE:
         return ask_snapshot_connection().sql(ask.limited(sql)).df()
-    con = duckdb.connect(DB, read_only=True)
+    try:
+        con = duckdb.connect(DB, read_only=True)
+    except duckdb.IOException:  # a load is writing right now
+        return ask_snapshot_connection().sql(ask.limited(sql)).df()
     try:
         con.execute("SET enable_external_access = false")
         con.execute("SET lock_configuration = true")
