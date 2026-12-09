@@ -19,7 +19,7 @@ data/raw/*.csv ──► validate_raw.py ──► data/processed/*.parquet ─�
 
 There are two. `toystore_pipeline` does the full or initial load, and `toystore_incremental` keeps it up to date.
 
-`dags/toystore_pipeline.py` has nine tasks:
+`dags/toystore_pipeline.py` has twelve tasks:
 
 | Task | What it does |
 |---|---|
@@ -27,9 +27,14 @@ There are two. `toystore_pipeline` does the full or initial load, and `toystore_
 | `validate_raw` | Cleans and checks every table, writes clean Parquet, rejected records and the reconciliation |
 | `load_ods` | Loads the clean Parquet and the DQ tables into DuckDB (`ods` and `dq` schemas) |
 | `dbt_run_staging` / `dbt_test_staging` | Builds the staging views and tests them, plus the reconciliation test |
-| `dbt_run_marts` / `dbt_test_marts` | Builds the star schema and tests it, plus the "every fact key resolves" test |
+| `dbt_snapshot` | SCD Type 2 history of the products (`snapshots/snap_products.yml`) |
+| `dbt_run_marts` / `dbt_test_marts` | Builds the star schema and the customer RFM mart and tests them, plus the "every fact key resolves" test |
+| `source_freshness` | `dbt source freshness`: warns after 12 hours without new rows, fails after 7 days |
+| `data_health` | Fails, and sends a Telegram alert, if a row is unexplained or a fact row lost a key |
 | `export_curated` | Writes the star schema out as Parquet, the curated zone |
 | `run_report` | Prints row counts, net revenue and the answer-key score |
+
+Any failed task sends a Telegram message. To get them on your phone, copy `alerts.env.example` to `.local/alerts.env` (git-ignored) and put in your bot token and chat id; without it the alert only goes to the task log.
 
 It has no schedule, because the source files don't change. You trigger it by hand. It always rebuilds from scratch (`dbt --full-refresh`), so running it twice gives the same result.
 
@@ -113,10 +118,13 @@ That's the test that matters. I loaded the history and then added the rest in pi
 
 ## Dashboard
 
-A Streamlit dashboard (`dashboard/app.py`) reads the DuckDB warehouse and has two tabs:
+A Streamlit dashboard (`dashboard/app.py`) reads the DuckDB warehouse (online: the Parquet snapshot in `dashboard/snapshot/`). Neon look by default, with a light theme. Tabs:
 
-- **Sales**: the KPIs (net and gross revenue, orders, average order value, conversion, refund rate), then one chart per business question: revenue by month (gross vs net), conversion by quarter, revenue by channel, revenue per session by quarter, plus net revenue by product.
-- **Pipeline**: fact rows, load runs, unexplained reconciliation differences and missing keys, loads by type, the watermark per table, rejected rows by rule and the last 10 loads.
+- **Overview**: eight KPI cards with sparklines, insights, revenue and orders by month with a moving average and a 3-month forecast, a target gauge
+- **Products**, **Channels**, **Customers** (RFM segments), **Time patterns**, **Compare** (year vs year), **Explorer** (search, open an order, export)
+- **Ask your data**: a question in English or Arabic becomes one checked, read-only SQL query (Gemini key in the app's secrets; eight ready-made questions work without one)
+- **Modeling**: the data's journey and the star schema, animated; hover a table to see its keys and joins
+- **Pipeline**: fact rows, load runs, reconciliation, freshness, product history (SCD Type 2), watermark, rejected rows, last loads
 
 It runs as the `dashboard` service in docker-compose at http://localhost:8501, or without Docker: `streamlit run dashboard/app.py`.
 
@@ -126,7 +134,9 @@ It runs as the `dashboard` service in docker-compose at http://localhost:8501, o
 
 ## Run it
 
-You need the repo cloned. The raw CSVs come from the zip at the repo root:
+**One command (Windows, Docker Desktop only):** `.\demo.ps1` unzips the data, starts everything, runs the initial load and opens the dashboard; `.\demo.ps1 -Stream` also sends the 2015 events through Kafka. On Linux or macOS: `make demo`, and `make test` runs the CI checks without Docker.
+
+Step by step: you need the repo cloned. The raw CSVs come from the zip at the repo root:
 
 ```bash
 cd local

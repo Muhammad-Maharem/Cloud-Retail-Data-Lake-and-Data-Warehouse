@@ -8,7 +8,10 @@ writing small CSV files to data/landing/; each run of this DAG:
                      moves the watermark (scripts/incremental_load.py)
   dbt_run            incremental models: new order items are added, older items that just
                      got a refund are rebuilt, dimension keys never change
+  dbt_snapshot       SCD Type 2 history of the products
   dbt_test           all tests, including reconciliation and "every fact key resolves"
+  source_freshness   how long since each ODS table got new rows
+  data_health        no unexplained rows and no fact row without a key, or a Telegram alert
   export_curated     writes the star schema to data/curated/ again
   run_report         what this run did and where the watermark is now
 
@@ -18,12 +21,16 @@ You can also load straight from data/stream_source/ by watermark, without Kafka:
     airflow dags trigger toystore_incremental --conf '{"from": "source", "until": "2015-02-01"}'
 """
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.providers.standard.operators.python import ShortCircuitOperator
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
 from airflow.sdk import DAG, Param
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # dags/alerts.py sits next to this file
+from alerts import check_health, task_failed  # noqa: E402
 
 PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
 DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
@@ -62,7 +69,7 @@ with DAG(
     schedule=timedelta(minutes=5),
     catchup=False,
     max_active_runs=1,
-    default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
+    default_args={"retries": 1, "retry_delay": timedelta(minutes=1), "on_failure_callback": task_failed},
     params={"from": Param("landing", enum=["landing", "source"],
                           description="landing = Kafka landing files, source = stream_source CSVs by watermark"),
             "until": Param("", type=["null", "string"], description="only with from=source: load up to this date")},
@@ -83,8 +90,11 @@ with DAG(
         env=ENV,
     )
 
+    dbt_snapshot = BashOperator(task_id="dbt_snapshot", bash_command=f"{DBT} snapshot", env=ENV)
     dbt_run = BashOperator(task_id="dbt_run", bash_command=f"{DBT} run", env=ENV)
     dbt_test = BashOperator(task_id="dbt_test", bash_command=f"{DBT} test", env=ENV)
+    source_freshness = BashOperator(task_id="source_freshness", bash_command=f"{DBT} source freshness", env=ENV)
+    data_health = PythonOperator(task_id="data_health", python_callable=check_health, op_args=[DB])
     export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
 
     run_report = BashOperator(
@@ -99,4 +109,5 @@ with DAG(
         env=ENV,
     )
 
-    check_new_data >> incremental_load >> dbt_run >> dbt_test >> export_curated >> run_report
+    (check_new_data >> incremental_load >> dbt_snapshot >> dbt_run >> dbt_test >> source_freshness
+     >> data_health >> export_curated >> run_report)

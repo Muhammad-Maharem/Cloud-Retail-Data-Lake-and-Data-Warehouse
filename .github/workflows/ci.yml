@@ -57,6 +57,39 @@ jobs:
           assert rows == 40025 and float(net) == 1853171.06, "totals changed"
           PY
 
+      - name: Source freshness (warn after 12 hours, fail after 7 days)
+        run: (cd dbt_project && dbt source freshness)
+
+      - name: Customer RFM adds up to the fact table
+        run: |
+          python - <<'PY'
+          import duckdb, os
+          con = duckdb.connect(os.environ["DUCKDB_PATH"], read_only=True)
+          customers, orders, net = con.execute(
+              "select count(*), sum(orders), sum(net_revenue_usd) from main_dwh.mart_customer_rfm").fetchone()
+          print("customers:", customers, "orders:", orders, "net:", net)
+          assert orders == 32313 and float(net) == 1853171.06, "RFM does not reconcile with the fact"
+          PY
+
+      - name: Ask-your-data guardrails (ready-made questions run, unsafe SQL is refused)
+        run: python tests/ask_test.py
+
+      - name: Alerts and the data health check
+        run: python tests/alerts_test.py
+
+      - name: Build the dbt docs site (models, tests, lineage graph)
+        run: |
+          (cd dbt_project && dbt docs generate --static)
+          mkdir -p site && cp dbt_project/target/static_index.html site/index.html
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dbt-docs
+          path: local/site
+
+      - name: SCD Type 2 test (rename a product, check the history)
+        run: python tests/scd2_products_test.py
+
       - name: Initial load, then incremental loads through Kafka (in memory)
         run: |
           rm -f "$DUCKDB_PATH"
@@ -65,6 +98,40 @@ jobs:
           python scripts/load_to_ods.py --mode initial
           (cd dbt_project && dbt build --full-refresh)
           python tests/stream_test_inmemory.py
+
+  dbt-docs-site:
+    name: Publish the dbt docs site (gh-pages)
+    needs: local-pipeline
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dbt-docs
+          path: site
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: site
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com
+          commit_message: dbt docs site
+
+  terraform:
+    name: Terraform (format and validate, never applied)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -diff -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
 
   cloud-definitions:
     name: Cloud definitions (Fabric pipeline, Eventstream, notebooks)

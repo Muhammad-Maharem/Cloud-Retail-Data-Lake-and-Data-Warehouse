@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Never commit real ids or e-mails you want private.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+fabric_admins   = ["you@your-university.edu.eg"]
+budget_emails   = ["you@your-university.edu.eg"]

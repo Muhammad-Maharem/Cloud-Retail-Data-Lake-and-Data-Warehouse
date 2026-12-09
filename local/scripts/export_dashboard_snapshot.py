@@ -32,6 +32,11 @@ TABLES = {
     "ops.watermark": "SELECT * FROM ops.watermark",
     "dq.reconciliation": "SELECT * FROM dq.reconciliation",
     "dq.rejected_records": "SELECT table_name, rule_code FROM dq.rejected_records",
+    "main_dwh.mart_customer_rfm": "SELECT user_id, first_order_date, last_order_date, orders, items, net_revenue_usd, "
+                                  "avg_order_value_usd, recency_days, tenure_days, r_score, f_score, m_score, is_repeat, "
+                                  "segment, first_product FROM main_dwh.mart_customer_rfm",
+    "main_snapshots.snap_products": "SELECT product_id, product_name, dbt_valid_from, dbt_valid_to "
+                                    "FROM main_snapshots.snap_products",
 }
 
 con = duckdb.connect(str(DB_PATH), read_only=True)

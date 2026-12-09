@@ -1,0 +1,23 @@
+# SCD Type 2 history of the products (dbt snapshot).
+# Each time a product's name changes, dbt closes the current row (dbt_valid_to) and adds a new
+# one (dbt_valid_from), so older orders can still be reported under the name they were sold with.
+# The test in tests/scd2_products_test.py renames a product and checks exactly that.
+snapshots:
+  - name: snap_products
+    relation: source('ods', 'products')
+    description: "Product history, one row per version (SCD Type 2)"
+    config:
+      schema: snapshots
+      unique_key: product_id
+      strategy: check
+      check_cols: [product_name]
+    columns:
+      - name: dbt_scd_id
+        description: "One id per product version"
+        data_tests: [unique, not_null]
+      - name: product_id
+        data_tests: [not_null]
+      - name: dbt_valid_from
+        description: "When this version became current"
+      - name: dbt_valid_to
+        description: "When it was replaced; empty for the current version"

@@ -35,6 +35,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
+import ask
 from modeling import build_html
 
 HERE = Path(__file__).resolve().parent
@@ -738,10 +739,12 @@ html = "".join(f"""<div class="kcard" style="--c:{c}"><div class="top"><div clas
 {spark(MF[col].tolist() if len(MF) else [], c)}</div>""" for h, ic, v, sub, col, c, up in cards)
 st.markdown(f'<div class="kgrid">{html}</div>', unsafe_allow_html=True)
 
-tabs = st.tabs(["📊 Overview", "🧸 Products", "📣 Channels", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer", "🧬 Modeling", "🛡️ Pipeline"])
+(T_OVER, T_PROD, T_CHAN, T_CUST, T_TIME, T_CMP, T_EXP, T_ASK, T_MOD, T_PIPE) = st.tabs(
+    ["📊 Overview", "🧸 Products", "📣 Channels", "👥 Customers", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer",
+     "🤖 Ask your data", "🧬 Modeling", "🛡️ Pipeline"])
 
 # ======================= Overview =======================
-with tabs[0]:
+with T_OVER:
     ins = []
     if len(MF):
         best = MF.loc[MF.net.idxmax()]
@@ -833,7 +836,7 @@ with tabs[0]:
         chart(style(fig, 400))
 
 # ======================= Products =======================
-with tabs[1]:
+with T_PROD:
     section("Products", "How each toy performs", "Share, refunds and margin per product, and how the mix moved.")
     pt = f.assign(refunded=f.status.eq("Refunded")).groupby("product").agg(
         items=("net", "size"), orders=("order_id", "nunique"), net=("net", "sum"), gross=("gross", "sum"),
@@ -894,7 +897,7 @@ with tabs[1]:
                       delta_color="off")
 
 # ======================= Channels =======================
-with tabs[2]:
+with T_CHAN:
     section("Channels", "From visit to order", "Sessions follow the date and channel filters only, since a session "
             "has no product or device in this data.")
     sc = s.groupby("channel").agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
@@ -948,8 +951,174 @@ with tabs[2]:
         fig.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="")
         chart(style(fig, 360, "Net revenue: channel × device"))
 
+# ======================= Customers =======================
+with T_CUST:
+    section("Customers", "Who buys, and who comes back",
+            "RFM from the dbt model mart_customer_rfm: recency, frequency and money per customer, scored 1 to 5. "
+            "This tab shows every customer; the sidebar filters don't apply here.")
+    rfm = q("SELECT * FROM main_dwh.mart_customer_rfm")
+    n_cust = len(rfm)
+    repeat = rfm.is_repeat.mean()
+    c = st.columns(4)
+    c[0].metric("Customers", f"{n_cust:,}")
+    c[1].metric("Came back to buy again", f"{repeat:.1%}", f"{int(rfm.is_repeat.sum()):,} customers", delta_color="off")
+    c[2].metric("Revenue per customer", f"${rfm.net_revenue_usd.mean():,.2f}")
+    c[3].metric("Orders per customer", f"{rfm.orders.mean():.3f}")
+
+    seg_order = ["Champions", "Loyal", "Promising big spenders", "New customers", "Needs attention",
+                 "Big spenders at risk", "Hibernating"]
+    seg = rfm.groupby("segment").agg(customers=("user_id", "size"), revenue=("net_revenue_usd", "sum"),
+                                     recency=("recency_days", "mean")).reindex(seg_order).dropna().reset_index()
+    a, b = st.columns([1.3, 1])
+    with a:
+        fig = px.bar(seg.sort_values("customers"), x="customers", y="segment", orientation="h", text_auto=",",
+                     color="segment", color_discrete_sequence=SERIES + [NAVY if not DARK else "#64748B"],
+                     hover_data={"revenue": ":$,.0f", "recency": ":.0f", "segment": False})
+        fig.update_layout(showlegend=False, yaxis_title="", xaxis_title="Customers")
+        chart(style(fig, 380, "Customer segments"))
+    with b:
+        fig = px.treemap(seg, path=["segment"], values="revenue", color="segment",
+                         color_discrete_sequence=SERIES + ["#64748B"])
+        fig.update_traces(texttemplate="%{label}<br>$%{value:,.0f}", hovertemplate="%{label}<br>$%{value:,.0f}<extra></extra>")
+        chart(style(fig, 380, "Revenue by segment"))
+    st.caption("Champions and Loyal bought two or more times (Champions recently). Promising big spenders and New "
+               "customers bought once, recently. Needs attention is in the middle. Big spenders at risk and "
+               "Hibernating have not bought for a long time.")
+
+    a, b = st.columns(2)
+    with a:
+        grid = rfm.pivot_table(index="r_score", columns="m_score", values="user_id", aggfunc="count").fillna(0)
+        grid = grid.reindex(index=[5, 4, 3, 2, 1], columns=[1, 2, 3, 4, 5], fill_value=0)
+        fig = px.imshow(grid, text_auto=",", aspect="auto", labels=dict(x="Money score", y="Recency score", color="Customers"),
+                        color_continuous_scale=[[0, T["soft"]], [0.5, TEAL], [1, VIOLET]])
+        fig.update_layout(coloraxis_showscale=False)
+        chart(style(fig, 360, "Recency × money (customers)"))
+    with b:
+        fp = rfm.groupby("first_product").agg(customers=("user_id", "size"), repeat=("is_repeat", "mean")).reset_index()
+        fig = px.bar(fp.sort_values("repeat"), x="repeat", y="first_product", orientation="h", text_auto=".1%",
+                     color_discrete_sequence=[AMBER])
+        fig.update_layout(xaxis_tickformat=".1%", yaxis_title="", xaxis_title="Came back to buy again")
+        chart(style(fig, 360, "Repeat rate by first product bought"))
+
+    a, b = st.columns([1.2, 1])
+    with a:
+        fig = px.histogram(rfm, x="recency_days", nbins=40, color_discrete_sequence=[SKY])
+        fig.update_layout(xaxis_title="Days since the last order (to 19 Mar 2015)", yaxis_title="Customers", bargap=0.05)
+        chart(style(fig, 320, "How recently customers bought"))
+    with b:
+        st.markdown("##### Top 10 customers by net revenue")
+        st.dataframe(rfm.sort_values("net_revenue_usd", ascending=False).head(10)[
+            ["user_id", "orders", "items", "net_revenue_usd", "last_order_date", "segment"]],
+            hide_index=True, width="stretch", column_config={
+                "user_id": st.column_config.NumberColumn("Customer", format="%d"),
+                "net_revenue_usd": st.column_config.NumberColumn("Net revenue", format="$%.2f"),
+                "last_order_date": st.column_config.DateColumn("Last order", format="DD MMM YYYY"),
+                "orders": "Orders", "items": "Items", "segment": "Segment"})
+
+# ======================= Ask your data =======================
+@st.cache_resource
+def ask_snapshot_connection():
+    """Online: the snapshot copied into memory, then file access off and settings locked."""
+    con = duckdb.connect()
+    for f in SNAPSHOT.glob("*.parquet"):
+        schema, table = f.stem.split(".", 1)
+        con.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        con.execute(f"CREATE TABLE {schema}.{table} AS SELECT * FROM read_parquet('{f.as_posix()}')")
+    con.execute("SET enable_external_access = false")
+    con.execute("SET lock_configuration = true")
+    return con
+
+
+def ask_run(sql):
+    """Run checked SQL. On the laptop the warehouse is opened read-only for this one query and closed
+    again, so Airflow can keep loading; file access is off and settings are locked either way."""
+    if not LIVE:
+        return ask_snapshot_connection().sql(ask.limited(sql)).df()
+    con = duckdb.connect(DB, read_only=True)
+    try:
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
+        return con.sql(ask.limited(sql)).df()
+    finally:
+        con.close()
+
+
+def gemini_settings():
+    try:
+        g = st.secrets["gemini"]
+        return str(g["api_key"]), str(g.get("model", "gemini-2.5-flash"))
+    except Exception:
+        return None, None
+
+
+def show_answer(sql, title):
+    ok, why = ask.validate(sql)
+    with st.expander("The SQL that ran", expanded=False):
+        st.code(sql, language="sql")
+    if not ok:
+        st.error(f"This query was blocked: {why}.")
+        return
+    try:
+        df = ask_run(sql)
+    except Exception as e:
+        st.error(f"The query did not run: {str(e).splitlines()[0][:200]}")
+        return
+    if df.empty:
+        st.info("No rows.")
+        return
+    num = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and df[c].dtype != bool]
+    cat = [c for c in df.columns if c not in num]
+    # chart the column that answers the question: a rate or average first, then money, then the last number
+    for word in ("pct", "rate", "avg", "average", "revenue", "value", "usd"):
+        hit = [c for c in num if word in c.lower() and c != (num[0] if not cat else None)]
+        if hit:
+            num = hit + [c for c in num if c not in hit]
+            break
+    if len(df) > 1 and num and cat and len(df) <= 60:
+        x = cat[0]
+        if str(df[x].iloc[0])[:2] in ("19", "20") and len(str(df[x].iloc[0])) >= 4:
+            fig = px.line(df, x=x, y=num[0], markers=True, color_discrete_sequence=[TEAL])
+        else:
+            fig = px.bar(df, x=x, y=num[0], text_auto=".3s", color_discrete_sequence=[TEAL])
+        chart(style(fig, 340, title))
+    elif len(df) > 1 and len(num) >= 2 and not cat and len(df) <= 60:
+        y = next(c for c in num if c != df.columns[0])
+        fig = px.bar(df, x=df.columns[0], y=y, text_auto=".3s", color_discrete_sequence=[TEAL])
+        fig.update_xaxes(type="category")
+        chart(style(fig, 340, title))
+    st.dataframe(df, hide_index=True, width="stretch")
+
+
+with T_ASK:
+    section("Ask", "Ask your data", "Type a question in English or Arabic. It becomes one read-only SQL query on the "
+            "warehouse: SELECT only, known tables only, no file access, 1,000 rows at most.")
+    key, model = gemini_settings()
+    question = st.text_input("Your question", placeholder="e.g. Which channel had the best conversion in 2014? · "
+                             "أنهي قناة كان عندها أعلى نسبة تحويل في 2014؟", label_visibility="collapsed")
+    go_btn = st.button("Ask  →", type="primary", disabled=not question)
+    if question and go_btn:
+        if not key:
+            st.warning("No AI key is set for this app yet, so free questions are off. Pick a ready-made question "
+                       "below, or add a free Gemini key to the app's secrets as [gemini] api_key.")
+        else:
+            with st.spinner("Writing the SQL…"):
+                try:
+                    sql = ask.clean(ask.gemini_sql(question, key, model))
+                except Exception as e:
+                    sql = None
+                    st.error(f"The AI service did not answer ({type(e).__name__}). Try again, or pick a question below.")
+            if sql:
+                show_answer(sql, question)
+    st.markdown("##### Ready-made questions")
+    labels = [f"{en} · {ar}" for en, ar, _ in ask.PRESETS]
+    choice = st.selectbox("Pick one", labels, index=None, placeholder="Choose a question…", label_visibility="collapsed")
+    if choice:
+        en, ar, sql = ask.PRESETS[labels.index(choice)]
+        show_answer(ask.clean(sql), en)
+    st.caption(("AI: Google Gemini (" + model + ")") if key else "AI: off (no key). Ready-made questions still work.")
+
 # ======================= Time patterns =======================
-with tabs[3]:
+with T_TIME:
     section("When", "When people buy", "Order times use the store's own clock.")
     a, b = st.columns([1.6, 1])
     with a:
@@ -993,7 +1162,7 @@ with tabs[3]:
         chart(style(fig, 270, f"Daily net revenue, {cy}"))
 
 # ======================= Compare =======================
-with tabs[4]:
+with T_CMP:
     section("Compare", "Two years side by side",
             "Uses the product, device, channel and status filters; the years come from the pickers below.")
     c1, c2, c3 = st.columns([1, 1, 1.6])
@@ -1040,7 +1209,7 @@ with tabs[4]:
         chart(style(fig, 380, f"{ya} vs {yb}, month by month"))
 
 # ======================= Explorer =======================
-with tabs[5]:
+with T_EXP:
     section("Explorer", "Look inside the data", "Search the filtered order items, or open a single order.")
     e1, e2, e3 = st.columns([1.3, 1, 1])
     term = e1.text_input("Search product, channel, source or device", placeholder="e.g. panda, mobile, bsearch")
@@ -1084,7 +1253,7 @@ with tabs[5]:
         Net <b>${one.net.sum():,.2f}</b> · margin ${one.margin.sum():,.2f}</div>""", unsafe_allow_html=True)
 
 # ======================= Modeling =======================
-with tabs[6]:
+with T_MOD:
     rows_in = q("SELECT table_name, SUM(rows_loaded) n FROM ops.load_log GROUP BY 1").set_index("table_name")["n"]
     n = lambda t: f"{int(rows_in.get(t, 0)):,}"
     rejected = int(q("SELECT COUNT(*) n FROM dq.rejected_records")["n"].iloc[0])
@@ -1098,17 +1267,18 @@ with tabs[6]:
         ("ODS", "6 tables in DuckDB", "Validated rows with lineage columns _run_id, _source_file and _loaded_at, "
          "a watermark per table and late parents held in ops.pending_records."),
         ("dbt staging", "6 views", "stg_* models clean names and types over the ODS tables, with not_null and unique tests."),
-        ("dbt marts", "1 fact + 5 dims", "fact_order_items is incremental (delete+insert on order_item_id); "
-         "dim_traffic and dim_device are append-only."),
+        ("dbt marts", "1 fact + 5 dims + RFM", "fact_order_items is incremental (delete+insert on order_item_id); "
+         "dim_traffic and dim_device are append-only; mart_customer_rfm scores every customer; snap_products keeps "
+         "product history (SCD Type 2)."),
         ("Serving", "This dashboard", "Streamlit + Plotly read the marts directly, or this Parquet snapshot online. "
-         "Power BI reads the same model in Fabric."),
+         "Power BI reads the same model in Fabric. dbt source freshness and a health check alert on Telegram."),
     ]
     palette = dict(c1=TEAL, c2=AMBER, c3=SKY if DARK else NAVY, c4=VIOLET, c5=CORAL, glow=GLOW)
     theme_for_html = dict(T, card=("#0B1428" if DARK else T["card"]))
     components.html(build_html(theme_for_html, palette, layers), height=1340, scrolling=True)
 
 # ======================= Pipeline =======================
-with tabs[7]:
+with T_PIPE:
     section("Trust", "Pipeline health",
             "Every row that comes in is accounted for: loaded, rejected, a duplicate, or waiting.")
     log = q("""SELECT load_type, COUNT(DISTINCT run_id) runs, SUM(rows_in) rows_in, SUM(rows_loaded) loaded,
@@ -1153,6 +1323,39 @@ with tabs[7]:
         st.markdown("##### Watermark per table")
         st.dataframe(q("SELECT table_name, last_created_at, last_run_id FROM ops.watermark ORDER BY 1"),
                      width="stretch", hide_index=True)
+    a, b = st.columns([1.3, 1])
+    with a:
+        st.markdown("##### Freshness: when each table last got rows")
+        now = (datetime.now() if LIVE else
+               pd.Timestamp(json.loads((SNAPSHOT / "snapshot.json").read_text())["taken_at"].replace(" UTC", "")).to_pydatetime()
+               if (SNAPSHOT / "snapshot.json").exists() else datetime.now())
+        fr = q("""SELECT table_name, MAX(logged_at) last_load, SUM(rows_loaded) rows_loaded
+                  FROM ops.load_log GROUP BY 1 ORDER BY 1""")
+        fr["hours_since"] = ((pd.Timestamp(now) - pd.to_datetime(fr.last_load)).dt.total_seconds() / 3600).round(1)
+        fr["status"] = np.where(fr.table_name == "products", "· loaded once",
+                                np.where(fr.hours_since <= 12, "✓ fresh", np.where(fr.hours_since <= 168, "! warn", "✗ stale")))
+        st.dataframe(fr, hide_index=True, width="stretch", column_config={
+            "table_name": "Table", "last_load": st.column_config.DatetimeColumn("Last load", format="DD MMM YYYY HH:mm"),
+            "rows_loaded": st.column_config.NumberColumn("Rows loaded", format="%d"),
+            "hours_since": st.column_config.NumberColumn("Hours since", format="%.1f"), "status": "Status"})
+        st.caption("Same rule as dbt source freshness: warn after 12 hours, fail after 7 days. "
+                   + ("Measured now." if LIVE else "Measured at the time the online snapshot was taken."))
+    with b:
+        st.markdown("##### Product history (SCD Type 2)")
+        try:
+            sp = q("SELECT product_id, product_name, dbt_valid_from, dbt_valid_to FROM main_snapshots.snap_products "
+                   "ORDER BY product_id, dbt_valid_from")
+            sp["current"] = sp.dbt_valid_to.isna()
+            st.dataframe(sp, hide_index=True, width="stretch", column_config={
+                "product_id": "Product", "product_name": "Name",
+                "dbt_valid_from": st.column_config.DatetimeColumn("Valid from", format="DD MMM YYYY HH:mm"),
+                "dbt_valid_to": st.column_config.DatetimeColumn("Valid to", format="DD MMM YYYY HH:mm"),
+                "current": "Current"})
+            st.caption("dbt snapshot snap_products: a rename closes the old row and opens a new one. "
+                       "CI renames a product on every push and checks this.")
+        except Exception:
+            st.info("Run dbt snapshot to build the product history.")
+
     a, b = st.columns([1, 1.6])
     with a:
         st.markdown("##### Rejected rows by rule")

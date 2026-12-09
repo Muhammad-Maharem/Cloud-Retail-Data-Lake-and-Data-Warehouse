@@ -15,11 +15,16 @@ The tasks call the scripts in scripts/ and the dbt project in dbt_project/, so t
 same steps also run without Airflow (see local/README.md).
 """
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import PythonOperator
 from airflow.sdk import DAG, Param
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # dags/alerts.py sits next to this file
+from alerts import check_health, task_failed  # noqa: E402
 
 PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
 DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
@@ -33,7 +38,7 @@ with DAG(
     start_date=datetime(2026, 12, 1),
     schedule=None,
     catchup=False,
-    default_args={"retries": 1, "retry_delay": timedelta(minutes=1)},
+    default_args={"retries": 1, "retry_delay": timedelta(minutes=1), "on_failure_callback": task_failed},
     params={"source": Param("raw", enum=["raw", "raw_dirty", "initial"],
                             description="raw = real files, raw_dirty = copy with planted problems, initial = history before 2015 only")},
     tags=["depi", "toystore", "dbt", "duckdb"],
@@ -64,9 +69,16 @@ with DAG(
     dbt_run_staging = BashOperator(task_id="dbt_run_staging", bash_command=f"{DBT} run --select staging --full-refresh", env=ENV)
     dbt_test_staging = BashOperator(task_id="dbt_test_staging",
                                     bash_command=f"{DBT} test --select staging assert_reconciliation_balanced", env=ENV)
+    # SCD Type 2 history of the products (dbt_project/snapshots/snap_products.yml)
+    dbt_snapshot = BashOperator(task_id="dbt_snapshot", bash_command=f"{DBT} snapshot", env=ENV)
     dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} run --select marts --full-refresh", env=ENV)
     dbt_test_marts = BashOperator(task_id="dbt_test_marts",
                                   bash_command=f"{DBT} test --select marts assert_fact_keys_resolve", env=ENV)
+
+    # how long since each ODS table got new rows; warns after 12 hours, fails after 7 days
+    source_freshness = BashOperator(task_id="source_freshness", bash_command=f"{DBT} source freshness", env=ENV)
+    # every row accounted for and every fact key resolved, or a Telegram alert and a failed task
+    data_health = PythonOperator(task_id="data_health", python_callable=check_health, op_args=[DB])
 
     export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
 
@@ -82,5 +94,5 @@ with DAG(
         env=ENV,
     )
 
-    (make_dirty_copy >> validate_raw >> load_ods >> dbt_run_staging >> dbt_test_staging
-     >> dbt_run_marts >> dbt_test_marts >> export_curated >> run_report)
+    (make_dirty_copy >> validate_raw >> load_ods >> dbt_run_staging >> dbt_test_staging >> dbt_snapshot
+     >> dbt_run_marts >> dbt_test_marts >> source_freshness >> data_health >> export_curated >> run_report)

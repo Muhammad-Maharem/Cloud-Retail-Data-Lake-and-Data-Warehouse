@@ -3,11 +3,22 @@ version: 2
 sources:
   - name: ods
     schema: ods
+    description: "Validated rows loaded by scripts/load_to_ods.py and scripts/incremental_load.py"
+    # Freshness: how long since the last row arrived (_loaded_at is written in UTC by both loaders).
+    # The incremental DAG runs every 5 minutes, so a gap of hours means the stream or the DAG stopped.
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 12, period: hour}
+      error_after: {count: 7, period: day}
     tables:
       - name: orders
       - name: order_items
       - name: order_item_refunds
+        freshness:   # refunds are rare, so only warn
+          warn_after: {count: 7, period: day}
+          error_after: null
       - name: products
+        freshness: null   # four products, loaded once; nothing to watch
       - name: website_sessions
       - name: website_pageviews
 

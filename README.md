@@ -18,6 +18,8 @@ The project is built twice, on purpose. Once in the cloud on Microsoft Fabric an
 | [`docs/presentation.pdf`](docs/presentation.pdf) | The project presentation (30 slides) |
 | [`docs/documentation.md`](docs/documentation.md) · [PDF](docs/documentation.pdf) | Full technical documentation: architecture, both builds, data flow, modeling, data quality, dashboards, tool choices, tests |
 | Online dashboard | [toystore-depi.streamlit.app](https://toystore-depi.streamlit.app) (sign-in), built from `local/dashboard/` |
+| [`infra/terraform/`](infra/terraform/) | The Azure resources as code (resource group, ADLS Gen2 zones, Fabric capacity, budget alert). CI validates it; nothing is applied automatically. |
+| dbt docs site | Every model, column, test and the lineage graph, rebuilt by CI on every push to the `gh-pages` branch (Settings → Pages → Deploy from branch `gh-pages` to put it online) |
 
 ## The cloud build in one picture
 

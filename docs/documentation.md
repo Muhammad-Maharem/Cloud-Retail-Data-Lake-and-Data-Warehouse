@@ -112,9 +112,11 @@ The local build runs from one docker-compose.yaml in local/ and needs only Docke
 
 ### Airflow DAGs
 
-- toystore_pipeline: the full or initial load. Config {"source": "raw"}, "raw_dirty" (with planted errors) or "initial" (data before 2015). Tasks: prepare source → validate_raw → load_ods → dbt staging run and tests → dbt marts run and tests → export_curated → run_report.
+- toystore_pipeline: the full or initial load. Config {"source": "raw"}, "raw_dirty" (with planted errors) or "initial" (data before 2015). Tasks: prepare source → validate_raw → load_ods → dbt staging run and tests → dbt snapshot (product history) → dbt marts run and tests → source_freshness → data_health → export_curated → run_report.
 
-- toystore_incremental: every 5 minutes, one run at a time. Tasks: check_new_data (short-circuits when nothing landed) → incremental_load → dbt_run → dbt_test → export_curated → run_report.
+- toystore_incremental: every 5 minutes, one run at a time. Tasks: check_new_data (short-circuits when nothing landed) → incremental_load → dbt_snapshot → dbt_run → dbt_test → source_freshness → data_health → export_curated → run_report.
+
+- Both DAGs send a Telegram message when any task fails (on_failure_callback), and data_health fails, with an alert, if dq.reconciliation shows a row nobody can explain or a fact row has lost a dimension key. The bot token and chat id live in the git-ignored local/.local/alerts.env; without them the alert is only written to the task log.
 
 ### Kafka topics
 
@@ -122,7 +124,15 @@ One topic per source table: toystore.website_sessions, toystore.website_pageview
 
 ### dbt + DuckDB
 
-The dbt project has six staging models (views over the ODS tables) and six marts: fact_order_items and five dimensions. The warehouse is a single DuckDB file, data/warehouse/toystore.duckdb, schema main_dwh.
+The dbt project has six staging models (views over the ODS tables), six marts (fact_order_items and five dimensions), the customer-value mart mart_customer_rfm, and the snapshot snap_products. The warehouse is a single DuckDB file, data/warehouse/toystore.duckdb, schema main_dwh.
+
+- **Source freshness:** the ODS tables carry _loaded_at, so `dbt source freshness` warns after 12 hours without new rows and fails after 7 days (refunds only warn; products are not watched).
+
+- **SCD Type 2:** snap_products keeps every version of a product's name with dbt_valid_from and dbt_valid_to (check strategy on product_name). tests/scd2_products_test.py renames a product, checks the old version is closed and the new one is current, then renames it back.
+
+- **Customer value (RFM):** mart_customer_rfm has one row per customer (31,696): recency, frequency and net revenue, each scored 1 to 5, and a segment (Champions, Loyal, Promising big spenders, New customers, Needs attention, Big spenders at risk, Hibernating). Its orders and revenue add up exactly to the fact table (32,313 orders, $1,853,171.06); 1.9% of customers bought more than once.
+
+- **dbt docs site:** CI builds the documentation (every model, column, test and the lineage graph) and publishes it to the gh-pages branch of the repository.
 
 ## 6. Data flow: initial, incremental and streaming loads
 
@@ -251,7 +261,11 @@ Online at toystore-depi.streamlit.app (sign-in required). It reads the warehouse
 
 - **Modeling:** an animated diagram of the layers (raw → Kafka → ODS → staging → marts) and the star schema; hovering a table highlights its keys and joins.
 
-- **Pipeline:** fact rows, load runs, unexplained differences (0) and missing keys (0), where every incoming row went, the watermark per table, rejected rows by rule and the last 10 loads, all read from the ops and dq tables.
+- **Customers:** customers, repeat rate, revenue per customer, RFM segments by count and revenue, a recency × money grid, repeat rate by first product, and the top customers.
+
+- **Ask your data:** a question in English or Arabic becomes one SQL query (Google Gemini, key kept in the app's secrets). The SQL is checked before it runs: one SELECT only, known tables only, no file or write keywords, at most 1,000 rows, on a DuckDB connection with file access off and settings locked. Eight ready-made questions work without any key.
+
+- **Pipeline:** fact rows, load runs, unexplained differences (0) and missing keys (0), where every incoming row went, freshness per table, the product history (SCD Type 2), the watermark per table, rejected rows by rule and the last 10 loads, all read from the ops and dq tables.
 
 ### Why each element
 
@@ -286,6 +300,10 @@ In the cloud we chose managed, integrated services; locally, free open-source to
 | dbt + DuckDB       | SQL models with tests and incremental builds; a fast warehouse in one file            | a Postgres server to run and tune                      |
 | Streamlit + Plotly | a Python dashboard on the same DuckDB file, in one container                          | a paid BI tool for the local build                     |
 | GitHub Actions     | tests every push in a clean environment, free for this repo                           | running tests by hand                                  |
+| Terraform          | the Azure resources as reviewable code, checked in CI                                 | clicking resources together in the portal              |
+| dbt snapshots      | SCD Type 2 history with two lines of config                                           | hand-written history tables                            |
+| Telegram alerts    | free, instant, on the phone; standard library only                                    | watching the Airflow UI                                |
+| Google Gemini      | free API key; turns a question into SQL that we check                                 | a paid model or no natural-language access             |
 
 ## 11. Testing, CI and results
 
@@ -314,13 +332,21 @@ Run times: the full Fabric pipeline 19 minutes; the local initial load about 3 m
 
 - **Real Eventstream:** 22,659 events, all landed.
 
+- **SCD Type 2** (tests/scd2_products_test.py): a rename produces exactly one new current version and closes the old one.
+
+- **Alerts** (tests/alerts_test.py): the Telegram message is built correctly (the call is intercepted), and the health check fails and alerts when a fact row loses a key.
+
+- **Ask your data** (tests/ask_test.py): the eight ready-made questions run; nine unsafe queries (DROP, DELETE, two statements, read_csv, a non-public table, COPY, ATTACH, getenv, PRAGMA) are refused; the locked connection refuses file reads and setting changes.
+
 ### GitHub Actions (.github/workflows/ci.yml)
 
 Runs on every push to main, every pull request and on demand.
 
 | Job               | Steps                                                                                                                                                                                 |
 |-------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Local build       | install requirements → unzip the CSVs → DQ regression test → full load + dbt build → assert 40,025 rows and \$1,853,171.06 → initial load + incremental loads through in-memory Kafka |
+| Local build       | install requirements → unzip the CSVs → DQ regression test → full load + dbt build (models, snapshot, tests) → assert 40,025 rows and \$1,853,171.06 → source freshness → RFM reconciles with the fact → ask-your-data guardrails → alerts and health check → build the dbt docs site → SCD Type 2 test → initial load + incremental loads through in-memory Kafka |
+| dbt docs site     | publishes the docs site built above to the gh-pages branch (pushes to main only)                                                                                                       |
+| Terraform         | terraform fmt -check and terraform validate on infra/terraform; nothing is applied                                                                                                    |
 | Cloud definitions | the Fabric pipeline, Eventstream and notebook files parse → no keys or connection strings committed                                                                                   |
 
 Run \#2 on 8 December 2026 passed both jobs; the local build took 1 minute 32 seconds from a clean checkout.
@@ -334,9 +360,13 @@ Repository: [Muhammad-Maharem/Cloud-Retail-Data-Lake-and-Data-Warehouse](https:/
 | cloud/                            | README (step-by-step cloud build), warehouse/ SQL, notebooks/, pipeline/ definition, eventstream/ definition, images/            |
 | local/                            | README, scripts/ (DQ and loaders), dbt_project/, streaming/ (producer, consumer), dags/, dashboard/, tests/, docker-compose.yaml |
 | .github/workflows/ci.yml          | GitHub Actions                                                                                                                   |
+| infra/terraform/                  | the Azure resources as code: resource group, ADLS Gen2 with raw/processed/curated, the Fabric capacity, a monthly budget alert  |
+| docs/                             | this documentation (Markdown and PDF), the presentation PDF, the infographic and dashboard_data.json for the web version        |
 | Toy Store E-Commerce Database.zip | the source CSVs                                                                                                                  |
 
 ### Run the local build
+
+One command on Windows (Docker Desktop only): `cd local` then `.\demo.ps1` (add `-Stream` to send the 2015 events through Kafka too). It unzips the data, starts the containers, waits for Airflow, runs the initial load and opens the dashboard. On Linux or macOS: `make demo`. Step by step:
 
 cd local  
 python scripts/get_raw_data.py \# unzip the 6 CSVs into data/raw  
@@ -384,6 +414,8 @@ Without Docker, the same steps run as plain Python; local/README.md lists them.
 
 - Process the Eventstream events into the gold layer, not only into lh_raw.stream_events.
 
-- Add alerts when a reconciliation difference or a failed run appears.
+- Done since the first version: alerts on a failed run or a reconciliation difference (Telegram), SCD Type 2 for products, source freshness, the dbt docs site, Terraform for the Azure resources, customer RFM, ask-your-data and a one-command demo.
 
-- Slowly changing dimensions for products and campaigns if their attributes start to change.
+- SCD Type 2 for campaigns (dim_traffic) as well, once their attributes start to change.
+
+- Real-time analytics in Fabric: the Eventstream into an Eventhouse with a KQL real-time dashboard.

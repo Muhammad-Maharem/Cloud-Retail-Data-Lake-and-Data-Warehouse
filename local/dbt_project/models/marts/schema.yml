@@ -265,3 +265,35 @@ models:
       - name: net_profit_after_refunds_usd
         data_tests:
           - not_null
+
+  # ==========================================
+  # 7. Customer value (RFM)
+  # ==========================================
+
+  - name: mart_customer_rfm
+    description: "One row per customer with recency, frequency and monetary value, 1-5 scores and a segment."
+    columns:
+      - name: user_id
+        description: "The customer, as in fact_order_items.user_id."
+        data_tests: [unique, not_null]
+      - name: orders
+        data_tests: [not_null]
+      - name: net_revenue_usd
+        data_tests: [not_null]
+      - name: r_score
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+      - name: m_score
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+      - name: segment
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Champions', 'Loyal', 'Promising big spenders', 'New customers', 'Needs attention',
+                         'Big spenders at risk', 'Hibernating']
