@@ -147,10 +147,10 @@ div[data-testid="stFormSubmitButton"] > button {{ background: linear-gradient(13
     color: #FFFFFF; font-weight: 600; border-radius: 12px; height: 48px; }}
 div[data-testid="stFormSubmitButton"] > button p {{ color: #FFFFFF; }}
 
-.stTabs [data-baseweb="tab-list"] {{ gap: 6px; background: {T['card']}; padding: 6px; border-radius: 14px;
+.stTabs [data-baseweb="tab-list"] {{ gap: 10px; background: {T['card']}; padding: 10px; border-radius: 16px;
     border: 1px solid {T['line']}; box-shadow: {T['shadow']}; overflow-x: auto; }}
-.stTabs [data-baseweb="tab"] {{ height: 40px; padding: 0 16px; border-radius: 10px; background: transparent; }}
-.stTabs [data-baseweb="tab"] p {{ color: {T['muted']}; font-weight: 600; font-size: 14px; }}
+.stTabs [data-baseweb="tab"] {{ height: 56px; padding: 0 24px; border-radius: 12px; background: transparent; }}
+.stTabs [data-baseweb="tab"] p {{ color: {T['muted']}; font-weight: 700; font-size: 18px; }}
 .stTabs [aria-selected="true"] {{ background: {TEAL if DARK else NAVY} !important; }}
 .stTabs [aria-selected="true"] p {{ color: #FFFFFF !important; }}
 .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none; }}
