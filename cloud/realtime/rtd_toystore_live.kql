@@ -1,0 +1,39 @@
+// Tiles of the Real-Time dashboard rtd_toystore_live (data source: eh_toystore, auto refresh every 30 s).
+// Every tile starts from the same cleaned view of the events: one row per event, duplicates removed.
+
+let ev = stream_events
+| summarize arg_max(EventEnqueuedUtcTime, *) by tbl = tostring(['table']), record_key, payload
+| extend event_time = todatetime(event_time);
+
+// Events received (card)
+ev | count
+
+// Orders (card)
+ev | where tbl == 'orders' | count
+
+// Revenue (USD) (card)
+ev | where tbl == 'orders' | extend p = todouble(parse_json(payload).price_usd) | where p > 0
+| summarize Revenue = round(sum(p), 2)
+
+// Broken events caught (card): bad date, negative price, refund for an item that does not exist
+ev | extend j = parse_json(payload)
+| where isnull(event_time) or todouble(j.price_usd) < 0 or (tbl == 'order_item_refunds' and tostring(j.order_item_id) == '8888888')
+| count
+
+// Events ingested in the last 10 minutes (card, shows the stream is live)
+stream_events | where ingestion_time() > ago(10m) | count
+
+// Events by table (column chart)
+ev | summarize Events = count() by tbl | order by Events desc
+
+// Orders per hour, store time (time chart)
+ev | where tbl == 'orders' and isnotnull(event_time)
+| summarize Orders = count() by bin(event_time, 1h) | order by event_time asc
+
+// Revenue by product (bar chart)
+ev | where tbl == 'order_items' | extend j = parse_json(payload)
+| extend Product = strcat('Product ', tostring(j.product_id)), Price = todouble(j.price_usd) | where Price > 0
+| summarize Revenue = round(sum(Price), 2) by Product | order by Revenue desc
+
+// Latest events (table)
+ev | top 25 by EventEnqueuedUtcTime desc | project EventEnqueuedUtcTime, event_time, tbl, record_key, payload

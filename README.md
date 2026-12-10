@@ -12,12 +12,13 @@ The project is built twice, on purpose. Once in the cloud on Microsoft Fabric an
 |---|---|
 | [`cloud/`](cloud/) | The cloud build on Microsoft Fabric and Azure. Its README walks through it step by step: lakehouses, Dataflow Gen2 bronze → silver → gold, the Power BI dashboard, ADLS Gen2 zones, the warehouse, the end-to-end pipeline and the Eventstream. Code sits in `warehouse/`, `notebooks/`, `pipeline/` and `eventstream/`. |
 | [`local/`](local/) | The local build: Airflow runs Python data-quality checks, then dbt builds the star schema in DuckDB. Initial load, incremental loads every 5 minutes, Kafka streaming with Kafka UI, and a Streamlit dashboard. It has its own README. |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions. On every push it unzips the data, runs the data-quality regression test, builds and tests the star schema with dbt, checks the headline numbers, and replays the incremental + Kafka path in memory. A second job checks the Fabric pipeline, Eventstream and notebook definitions and that no keys were committed. |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions. On every push it unzips the data, runs the data-quality regression test, builds and tests the star schema with dbt (unit tests included), checks the headline numbers, checks the funnel, A/B statistics and forecast, and replays the incremental + Kafka path in memory. A second job checks the Fabric pipeline, Eventstream and notebook definitions and that no keys were committed. |
 | `Toy Store E-Commerce Database.zip` | The source CSVs |
 | `DEPI_Project_Documentation.pdf` | The project documentation (requirements, design, data-quality rules) |
 | [`docs/presentation.pdf`](docs/presentation.pdf) | The project presentation (30 slides) |
 | [`docs/documentation.md`](docs/documentation.md) · [PDF](docs/documentation.pdf) | Full technical documentation: architecture, both builds, data flow, modeling, data quality, dashboards, tool choices, tests |
-| Online dashboard | [toystore-depi.streamlit.app](https://toystore-depi.streamlit.app) (sign-in), built from `local/dashboard/` |
+| [`docs/demo_video_script.md`](docs/demo_video_script.md) | Scene by scene script for a 3-minute demo video of the whole project |
+| Online dashboard | [toystore-depi.streamlit.app](https://toystore-depi.streamlit.app) (sign-in), built from `local/dashboard/`: sales, conversion funnel, A/B tests, market basket, customers (RFM), a 30-day forecast, ask-your-data and pipeline health |
 | [`infra/terraform/`](infra/terraform/) | The Azure resources as code (resource group, ADLS Gen2 zones, Fabric capacity, budget alert). CI validates it; nothing is applied automatically. |
 | dbt docs site | Every model, column, test and the lineage graph, rebuilt by CI on every push to the `gh-pages` branch (Settings → Pages → Deploy from branch `gh-pages` to put it online) |
 
@@ -34,6 +35,7 @@ CSV files ──► lh_raw (Fabric lakehouse)
 All of it runs in order from one Fabric pipeline, pl_toystore_end_to_end.
 
 producer.py ──► Eventstream es_toystore_events ──► lh_raw.stream_events   (live events)
+                                              └──► Eventhouse eh_toystore ──► Real-Time dashboard rtd_toystore_live (KQL)
 ```
 
 Everything runs on an F2 capacity paid from an Azure for Students subscription. Pause the capacity when you're done; it bills by the hour.

@@ -124,13 +124,21 @@ One topic per source table: toystore.website_sessions, toystore.website_pageview
 
 ### dbt + DuckDB
 
-The dbt project has six staging models (views over the ODS tables), six marts (fact_order_items and five dimensions), the customer-value mart mart_customer_rfm, and the snapshot snap_products. The warehouse is a single DuckDB file, data/warehouse/toystore.duckdb, schema main_dwh.
+The dbt project has six staging models (views over the ODS tables), six marts (fact_order_items and five dimensions), the customer-value mart mart_customer_rfm, three analysis marts (mart_funnel, mart_ab_tests, mart_product_pairs), the seed ab_tests and the snapshot snap_products. The warehouse is a single DuckDB file, data/warehouse/toystore.duckdb, schema main_dwh.
 
 - **Source freshness:** the ODS tables carry _loaded_at, so `dbt source freshness` warns after 12 hours without new rows and fails after 7 days (refunds only warn; products are not watched).
 
 - **SCD Type 2:** snap_products keeps every version of a product's name with dbt_valid_from and dbt_valid_to (check strategy on product_name). tests/scd2_products_test.py renames a product, checks the old version is closed and the new one is current, then renames it back.
 
 - **Customer value (RFM):** mart_customer_rfm has one row per customer (31,696): recency, frequency and net revenue, each scored 1 to 5, and a segment (Champions, Loyal, Promising big spenders, New customers, Needs attention, Big spenders at risk, Hibernating). Its orders and revenue add up exactly to the fact table (32,313 orders, $1,853,171.06); 1.9% of customers bought more than once.
+
+- **Funnel:** mart_funnel follows every session page by page (landing page → /products → a product → /cart → /shipping → billing → order) and counts sessions per day, traffic source, device and landing page. Of 472,871 sessions, 55% reach /products, 45% of those who open a product add it to the cart, and 6.83% end in an order; a test checks every order appears once.
+
+- **A/B tests:** the seed ab_tests lists the three page tests the shop ran (pages, dates, traffic); mart_ab_tests counts sessions, bounces and orders per version. The dashboard runs a two-proportion z-test: /billing-2 lifted billing conversion from 45.1% to 62.1% (p < 0.0001); /lander-1 cut the bounce rate from 58.6% to 53.0% (p = 0.0001) but its conversion gain could still be luck (p = 0.14).
+
+- **Market basket:** mart_product_pairs gives support, confidence and lift for every product pair, counted on orders since September 2013, when an order could first hold several products. 63% of orders with the Hudson River Mini bear also have Mr. Fuzzy.
+
+- **Unit tests:** dbt unit tests run fixed input rows through fact_order_items (net revenue = price − refunds), mart_funnel and mart_product_pairs and compare the output with hand-worked answers.
 
 - **dbt docs site:** CI builds the documentation (every model, column, test and the lineage graph) and publishes it to the gh-pages branch of the repository.
 
@@ -255,7 +263,9 @@ Online at toystore-depi.streamlit.app (sign-in required). It reads the warehouse
 
 - **Overview:** eight KPI cards with monthly sparklines, auto-written insights, monthly revenue and orders with a 3-month moving average and a 3-month forecast, a revenue target gauge, and a channel → product sunburst.
 
-- **Products, Channels, Time patterns:** product share and refunds, products bought together, the session → order funnel, conversion by channel and source, and a weekday × hour heatmap with a daily calendar.
+- **Products, Channels, Time patterns:** product share and refunds, products bought together, the session → order funnel, conversion by channel and source, a weekday × hour heatmap with a daily calendar, and a 30-day revenue forecast (same weekday a year earlier grown by recent growth, averaged with the recent weekday average; 9.7% average error of the 30-day total over twelve backtests).
+
+- **Funnel & A/B:** the page-by-page funnel with the biggest drop, desktop against mobile at each step, landing-page bounce and conversion, each A/B test with its p-value and 95% range, and the market basket rules.
 
 - **Compare and Explorer:** two years side by side on the same days; search order items, open one order, export CSV.
 
@@ -263,7 +273,7 @@ Online at toystore-depi.streamlit.app (sign-in required). It reads the warehouse
 
 - **Customers:** customers, repeat rate, revenue per customer, RFM segments by count and revenue, a recency × money grid, repeat rate by first product, and the top customers.
 
-- **Ask your data:** a question in English or Arabic becomes one SQL query (Google Gemini, key kept in the app's secrets). The SQL is checked before it runs: one SELECT only, known tables only, no file or write keywords, at most 1,000 rows, on a DuckDB connection with file access off and settings locked. Eight ready-made questions work without any key.
+- **Ask your data:** a question in English or Arabic becomes one SQL query (Google Gemini, key kept in the app's secrets). The SQL is checked before it runs: one SELECT only, known tables only, no file or write keywords, at most 1,000 rows, on a DuckDB connection with file access off and settings locked. Ten ready-made questions work without any key.
 
 - **Pipeline:** fact rows, load runs, unexplained differences (0) and missing keys (0), where every incoming row went, freshness per table, the product history (SCD Type 2), the watermark per table, rejected rows by rule and the last 10 loads, all read from the ops and dq tables.
 
@@ -334,9 +344,11 @@ Run times: the full Fabric pipeline 19 minutes; the local initial load about 3 m
 
 - **SCD Type 2** (tests/scd2_products_test.py): a rename produces exactly one new current version and closes the old one.
 
-- **Alerts** (tests/alerts_test.py): the Telegram message is built correctly (the call is intercepted), and the health check fails and alerts when a fact row loses a key.
+- **Alerts** (tests/alerts_test.py): the Telegram message is built correctly (the call is intercepted), the health check fails and alerts when a fact row loses a key, and the revenue check flags Black Friday 2014 but not an ordinary day.
 
-- **Ask your data** (tests/ask_test.py): the eight ready-made questions run; nine unsafe queries (DROP, DELETE, two statements, read_csv, a non-public table, COPY, ATTACH, getenv, PRAGMA) are refused; the locked connection refuses file reads and setting changes.
+- **Analysis** (tests/insights_test.py): the z-test matches a textbook example, /billing-2 is a real win and /lander-1's conversion gain is not proven, the forecast's backtest error stays under 15%, and the funnel's orders equal the warehouse's.
+
+- **Ask your data** (tests/ask_test.py): the ten ready-made questions run; nine unsafe queries (DROP, DELETE, two statements, read_csv, a non-public table, COPY, ATTACH, getenv, PRAGMA) are refused; the locked connection refuses file reads and setting changes.
 
 ### GitHub Actions (.github/workflows/ci.yml)
 
@@ -344,7 +356,7 @@ Runs on every push to main, every pull request and on demand.
 
 | Job               | Steps                                                                                                                                                                                 |
 |-------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Local build       | install requirements → unzip the CSVs → DQ regression test → full load + dbt build (models, snapshot, tests) → assert 40,025 rows and \$1,853,171.06 → source freshness → RFM reconciles with the fact → ask-your-data guardrails → alerts and health check → build the dbt docs site → SCD Type 2 test → initial load + incremental loads through in-memory Kafka |
+| Local build       | install requirements → unzip the CSVs → DQ regression test → full load + dbt build (models, snapshot, tests) → assert 40,025 rows and \$1,853,171.06 → source freshness → RFM reconciles with the fact → ask-your-data guardrails → alerts, health and revenue checks → funnel, A/B and forecast checks → build the dbt docs site → SCD Type 2 test → initial load + incremental loads through in-memory Kafka |
 | dbt docs site     | publishes the docs site built above to the gh-pages branch (pushes to main only)                                                                                                       |
 | Terraform         | terraform fmt -check and terraform validate on infra/terraform; nothing is applied                                                                                                    |
 | Cloud definitions | the Fabric pipeline, Eventstream and notebook files parse → no keys or connection strings committed                                                                                   |
@@ -414,8 +426,7 @@ Without Docker, the same steps run as plain Python; local/README.md lists them.
 
 - Process the Eventstream events into the gold layer, not only into lh_raw.stream_events.
 
-- Done since the first version: alerts on a failed run or a reconciliation difference (Telegram), SCD Type 2 for products, source freshness, the dbt docs site, Terraform for the Azure resources, customer RFM, ask-your-data and a one-command demo.
+- Done since the first version: alerts on a failed run or a reconciliation difference (Telegram), SCD Type 2 for products, source freshness, the dbt docs site, Terraform for the Azure resources, customer RFM, ask-your-data, a one-command demo, the Fabric Eventhouse with a real-time KQL dashboard, the conversion funnel, A/B test results, market basket, dbt unit tests, a revenue anomaly alert, a 30-day forecast and row-level security roles in the Power BI model.
 
 - SCD Type 2 for campaigns (dim_traffic) as well, once their attributes start to change.
 
-- Real-time analytics in Fabric: the Eventstream into an Eventhouse with a KQL real-time dashboard.

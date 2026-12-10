@@ -12,6 +12,8 @@ Used by the DAGs as:
     on_failure_callback = task_failed     any task that fails sends one message
     check_health task                     fails, and alerts, if dq.reconciliation shows rows
                                           nobody can explain or fact rows lost a key
+    check_revenue_anomaly task            alerts (never fails) when the last full day's revenue
+                                          is far from the 7 days before it
 """
 import json
 import os
@@ -85,3 +87,50 @@ def check_health(db_path):
                f"Fact rows: {rows:,} · net revenue ${float(net or 0):,.2f}")
         raise ValueError("reconciliation or key check failed, see the alert above")
     return {"unexplained": int(diff), "orphans": int(orphans), "rows": int(rows)}
+
+
+def daily_revenue(con):
+    """Net revenue per order day, oldest first, as [(date, float)]."""
+    rows = con.execute("""SELECT d.date_day, SUM(f.net_revenue_usd)
+                          FROM main_dwh.fact_order_items f
+                          JOIN main_dwh.dim_date d ON f.order_date_key = d.date_key
+                          GROUP BY 1 ORDER BY 1""").fetchall()
+    return [(r[0], float(r[1])) for r in rows]
+
+
+def revenue_anomaly(series, window=7, threshold=3.0):
+    """Score the last full day of a [(date, revenue)] series against the `window` days before it.
+
+    The newest day in the data is usually still filling up during the day, so the day before it is
+    the one checked. Returns a dict with the day, its revenue, the baseline mean, the z-score and
+    whether it is an anomaly (|z| above the threshold)."""
+    if len(series) < window + 2:
+        return None
+    day, value = series[-2]
+    base = [v for _, v in series[-2 - window:-2]]
+    mean = sum(base) / len(base)
+    std = (sum((v - mean) ** 2 for v in base) / len(base)) ** 0.5
+    z = (value - mean) / std if std else 0.0
+    return {"day": str(day), "revenue": round(value, 2), "baseline": round(mean, 2),
+            "z": round(z, 2), "anomaly": abs(z) > threshold}
+
+
+def check_revenue_anomaly(db_path, window=7, threshold=3.0):
+    """Airflow task: alert on Telegram if the last full day's revenue jumps or drops sharply.
+    It only warns, so a big sales day (Black Friday) never stops the pipeline."""
+    import duckdb
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        result = revenue_anomaly(daily_revenue(con), window, threshold)
+    finally:
+        con.close()
+    print("revenue check:", result)
+    if result and result["anomaly"]:
+        way = "above" if result["z"] > 0 else "below"
+        change = (result["revenue"] / result["baseline"] - 1) * 100 if result["baseline"] else 0
+        notify(f"{'📈' if result['z'] > 0 else '📉'} Unusual revenue day\n"
+               f"Day: {result['day']}\n"
+               f"Revenue: ${result['revenue']:,.2f}, {abs(change):.0f}% {way} the {window}-day average "
+               f"(${result['baseline']:,.2f})\n"
+               f"z-score: {result['z']}")
+    return result

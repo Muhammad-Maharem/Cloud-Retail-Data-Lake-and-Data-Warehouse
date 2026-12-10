@@ -28,9 +28,10 @@ There are two. `toystore_pipeline` does the full or initial load, and `toystore_
 | `load_ods` | Loads the clean Parquet and the DQ tables into DuckDB (`ods` and `dq` schemas) |
 | `dbt_run_staging` / `dbt_test_staging` | Builds the staging views and tests them, plus the reconciliation test |
 | `dbt_snapshot` | SCD Type 2 history of the products (`snapshots/snap_products.yml`) |
-| `dbt_run_marts` / `dbt_test_marts` | Builds the star schema and the customer RFM mart and tests them, plus the "every fact key resolves" test |
+| `dbt_run_marts` / `dbt_test_marts` | Loads the seed, builds the star schema, the customer RFM mart and the funnel, A/B and basket marts, and tests them (column tests, unit tests, "every fact key resolves") |
 | `source_freshness` | `dbt source freshness`: warns after 12 hours without new rows, fails after 7 days |
 | `data_health` | Fails, and sends a Telegram alert, if a row is unexplained or a fact row lost a key |
+| `revenue_check` | Sends a Telegram warning (never fails) if the last full day's revenue is more than 3 standard deviations from the 7 days before |
 | `export_curated` | Writes the star schema out as Parquet, the curated zone |
 | `run_report` | Prints row counts, net revenue and the answer-key score |
 
@@ -121,8 +122,9 @@ That's the test that matters. I loaded the history and then added the rest in pi
 A Streamlit dashboard (`dashboard/app.py`) reads the DuckDB warehouse (online: the Parquet snapshot in `dashboard/snapshot/`). Neon look by default, with a light theme. Tabs:
 
 - **Overview**: eight KPI cards with sparklines, insights, revenue and orders by month with a moving average and a 3-month forecast, a target gauge
-- **Products**, **Channels**, **Customers** (RFM segments), **Time patterns**, **Compare** (year vs year), **Explorer** (search, open an order, export)
-- **Ask your data**: a question in English or Arabic becomes one checked, read-only SQL query (Gemini key in the app's secrets; eight ready-made questions work without one)
+- **Products**, **Channels**, **Customers** (RFM segments), **Time patterns** (with a 30-day forecast), **Compare** (year vs year), **Explorer** (search, open an order, export)
+- **Funnel & A/B**: where visitors drop off on the way to an order, the A/B tests with p-values, and which products sell together
+- **Ask your data**: a question in English or Arabic becomes one checked, read-only SQL query (Gemini key in the app's secrets; ten ready-made questions work without one)
 - **Modeling**: the data's journey and the star schema, animated; hover a table to see its keys and joins
 - **Pipeline**: fact rows, load runs, reconciliation, freshness, product history (SCD Type 2), watermark, rejected rows, last loads
 

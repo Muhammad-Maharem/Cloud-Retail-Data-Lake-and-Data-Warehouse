@@ -1,0 +1,15 @@
+// Eventhouse eh_toystore (KQL database eh_toystore), fed by the Eventstream es_toystore_events.
+// Run in the database's query editor. Commands start with a dot.
+
+// 1. An external table over the lakehouse copy of the events (Delta, read in place)
+.create-or-alter external table stream_events_lake kind=delta (
+    h@'abfss://006f8c2a-7db8-40c8-a085-073b4ba8f311@onelake.dfs.fabric.microsoft.com/163fedd1-3f79-4d25-87de-9a64d35784f9/Tables/stream_events;impersonate')
+
+// 2. One-time backfill: the 22,659 events sent before the Eventhouse destination existed.
+//    New events arrive in stream_events by themselves from the Eventstream.
+.set-or-append stream_events <| external_table('stream_events_lake')
+
+// 3. Check: events per table
+stream_events
+| summarize events = count() by table
+| order by events desc

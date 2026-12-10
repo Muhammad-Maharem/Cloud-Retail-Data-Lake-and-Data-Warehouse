@@ -1,0 +1,7 @@
+/// Row-level security: members see only Direct sessions and orders (the filter flows from
+/// gold_dim_traffic to the fact table). Try it in Power BI Desktop: Modeling > View as > Direct traffic team.
+role 'Direct traffic team'
+	modelPermission: read
+
+	tablePermission gold_dim_traffic = [channel_group] = "Direct"
+

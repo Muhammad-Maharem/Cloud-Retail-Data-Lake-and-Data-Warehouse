@@ -20,7 +20,8 @@ import urllib.request
 
 ALLOWED = {
     "main_dwh.fact_order_items", "main_dwh.dim_date", "main_dwh.dim_product", "main_dwh.dim_device",
-    "main_dwh.mart_customer_rfm", "ods.orders", "ods.website_sessions",
+    "main_dwh.mart_customer_rfm", "main_dwh.mart_funnel", "main_dwh.mart_ab_tests", "main_dwh.mart_product_pairs",
+    "ods.orders", "ods.website_sessions",
 }
 
 SCHEMA = """DuckDB SQL. Tables (use schema-qualified names):
@@ -33,6 +34,13 @@ main_dwh.dim_device: device_key, device_type ('desktop' or 'mobile').
 main_dwh.mart_customer_rfm: one row per customer. user_id, first_order_date, last_order_date, orders, items,
   net_revenue_usd, avg_order_value_usd, recency_days, tenure_days, r_score, f_score, m_score (1-5),
   is_repeat (boolean), segment, first_product.
+main_dwh.mart_funnel: sessions per session_date, traffic_source ('gsearch','bsearch','socialbook','organic',
+  'direct'), utm_campaign, device_type, landing_page. Columns sessions, bounces, reached_products,
+  reached_product_page, reached_cart, reached_shipping, reached_billing, orders (counts; sum them).
+main_dwh.mart_ab_tests: one row per A/B test and version ('control' or 'variant'). test_id, test_name, page_kind,
+  start_date, end_date, page, sessions, bounces, orders, conversion_rate, bounce_rate.
+main_dwh.mart_product_pairs: market basket rules. product_a, product_b, orders_together, support,
+  confidence (share of orders with A that also have B), lift.
 ods.orders: order_id, website_session_id, price_usd (order total).
 ods.website_sessions: website_session_id, created_at (TIMESTAMP), utm_source, http_referer.
 Traffic channel of a session: CASE WHEN utm_source IS NULL AND http_referer IS NULL THEN 'Direct'
@@ -80,6 +88,16 @@ FROM main_dwh.mart_customer_rfm GROUP BY 1 ORDER BY 1"""),
      """SELECT segment, COUNT(*) AS customers, ROUND(SUM(net_revenue_usd), 2) AS net_revenue,
        ROUND(AVG(recency_days)) AS avg_days_since_last_order
 FROM main_dwh.mart_customer_rfm GROUP BY 1 ORDER BY net_revenue DESC"""),
+    ("Where do visitors drop off on the way to an order?", "الزوار بيقعوا فين قبل ما يطلبوا؟",
+     """SELECT 'Landed' AS step, SUM(sessions) AS sessions FROM main_dwh.mart_funnel
+UNION ALL SELECT 'Products page', SUM(reached_products) FROM main_dwh.mart_funnel
+UNION ALL SELECT 'Cart', SUM(reached_cart) FROM main_dwh.mart_funnel
+UNION ALL SELECT 'Billing', SUM(reached_billing) FROM main_dwh.mart_funnel
+UNION ALL SELECT 'Order placed', SUM(orders) FROM main_dwh.mart_funnel
+ORDER BY sessions DESC"""),
+    ("Which products are bought together?", "أنهي منتجات بتتشرى مع بعض؟",
+     """SELECT product_a, product_b, orders_together, ROUND(confidence * 100, 1) AS confidence_pct, lift
+FROM main_dwh.mart_product_pairs ORDER BY confidence DESC LIMIT 6"""),
 ]
 
 FORBIDDEN = re.compile(

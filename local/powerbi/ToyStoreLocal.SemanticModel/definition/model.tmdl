@@ -14,3 +14,8 @@ ref table gold_dim_time
 ref table gold_dim_product
 ref table gold_dim_traffic
 ref table gold_dim_device
+
+ref role 'Paid Search team'
+ref role 'Paid Social team'
+ref role 'Organic Search team'
+ref role 'Direct traffic team'

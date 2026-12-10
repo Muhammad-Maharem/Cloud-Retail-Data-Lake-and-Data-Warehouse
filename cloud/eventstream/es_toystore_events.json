@@ -29,6 +29,28 @@
           "name": "es_toystore_events-stream"
         }
       ]
+    },
+    {
+      "name": "eh-toystore-events",
+      "type": "Eventhouse",
+      "properties": {
+        "dataIngestionMode": "ProcessedIngestion",
+        "workspaceId": "006f8c2a-7db8-40c8-a085-073b4ba8f311",
+        "itemId": "d7b0ef7b-f3e2-4135-a784-88ce11fdcd7c",
+        "databaseName": "eh_toystore",
+        "tableName": "stream_events",
+        "inputSerialization": {
+          "type": "Json",
+          "properties": {
+            "encoding": "UTF8"
+          }
+        }
+      },
+      "inputNodes": [
+        {
+          "name": "es_toystore_events-stream"
+        }
+      ]
     }
   ],
   "streams": [

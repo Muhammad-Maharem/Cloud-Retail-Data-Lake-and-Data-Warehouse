@@ -42,3 +42,13 @@ models:
     marts:
       +schema: dwh
       +materialized: table
+
+seeds:
+  dbt_project:
+    +schema: ref
+    ab_tests:
+      +column_types:
+        start_date: date
+        end_date: date
+        utm_source: varchar
+        utm_campaign: varchar

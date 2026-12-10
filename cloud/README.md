@@ -248,3 +248,12 @@ The definition (without any keys) is in [`eventstream/es_toystore_events.json`](
 The three broken events land too (one of them shows `not a date` as its time), because the Eventstream only carries events and doesn't check them. Checking happens on the way into the model, the same as the local incremental load.
 
 **Cost.** A running Eventstream takes capacity units even when nothing is flowing. After the test I paused it (Eventstream → Pause) and paused `adelcap`. To run it again: resume the capacity, resume the Eventstream, then run the producer.
+
+## 11. Real-time analytics: Eventhouse `eh_toystore` and the dashboard `rtd_toystore_live`
+
+The same Eventstream now has a second destination: the Eventhouse `eh_toystore` (a KQL database), table `stream_events`. Every event goes to both places: the lakehouse keeps the history for the batch side, the Eventhouse answers queries a few seconds after an event arrives.
+
+- **Backfill.** The 22,659 events sent before the Eventhouse existed were copied in once from `lh_raw.stream_events` through an external table over the lakehouse's Delta files (commands in [`realtime/eh_toystore.kql`](realtime/eh_toystore.kql)).
+- **Real-Time dashboard `rtd_toystore_live`.** Nine KQL tiles, refreshed every 30 seconds: events received (22,659), orders (455), revenue ($27,863.94), broken events caught (3, the three planted ones), events ingested in the last 10 minutes, events by table, orders per hour, revenue by product and the latest 25 events. The queries are in [`realtime/rtd_toystore_live.kql`](realtime/rtd_toystore_live.kql).
+- **To see it move:** resume `adelcap`, open `rtd_toystore_live`, run the producer (`local/.local/6_send_to_eventstream.cmd` on the team laptop) and watch the counts rise. Pause the capacity afterwards.
+

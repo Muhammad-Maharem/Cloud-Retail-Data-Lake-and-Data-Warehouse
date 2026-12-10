@@ -1,0 +1,49 @@
+version: 2
+
+unit_tests:
+
+  - name: fact_net_revenue_subtracts_refunds
+    description: >
+      One item sold for 49.99 (cost 19.49) and partly refunded twice (10 + 5), one item with no refund.
+      Net revenue = price - refunds, net profit = price - refunds - cost; unrefunded items keep their price.
+    model: fact_order_items
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_order_items')
+        rows:
+          - {order_item_id: 1, order_id: 100, product_id: 1, created_at: '2014-05-01 10:00:00', is_primary_item: true, price_usd: 49.99, cogs_usd: 19.49, _run_id: 'r1', _loaded_at: '2014-05-02 00:00:00'}
+          - {order_item_id: 2, order_id: 100, product_id: 2, created_at: '2014-05-01 10:00:00', is_primary_item: false, price_usd: 29.99, cogs_usd: 9.49, _run_id: 'r1', _loaded_at: '2014-05-02 00:00:00'}
+      - input: ref('stg_orders')
+        rows:
+          - {order_id: 100, website_session_id: 7, user_id: 3, created_at: '2014-05-01 10:00:00'}
+      - input: ref('stg_website_sessions')
+        rows:
+          - {website_session_id: 7, device_type: 'desktop', utm_source: 'gsearch', utm_campaign: 'nonbrand', utm_content: 'g_ad_1', http_referer: 'https://www.gsearch.com'}
+      - input: ref('stg_order_item_refunds')
+        rows:
+          - {order_item_id: 1, refund_amount_usd: 10.00, _loaded_at: '2014-05-03 00:00:00'}
+          - {order_item_id: 1, refund_amount_usd: 5.00, _loaded_at: '2014-05-04 00:00:00'}
+      - input: ref('dim_date')
+        rows:
+          - {date_key: 20140501, date_day: '2014-05-01'}
+      - input: ref('dim_time')
+        rows:
+          - {time_key: 1000}
+      - input: ref('dim_product')
+        rows:
+          - {product_key: 1}
+          - {product_key: 2}
+      - input: ref('dim_device')
+        rows:
+          - {device_key: 1, device_type: 'desktop'}
+      - input: ref('dim_traffic')
+        rows:
+          - {traffic_key: 5, utm_source: 'gsearch', utm_campaign: 'nonbrand', utm_content: 'g_ad_1', http_referer: 'https://www.gsearch.com'}
+    expect:
+      rows:
+        - {order_item_id: 1, order_date_key: 20140501, order_time_key: 1000, product_key: 1, device_key: 1, traffic_key: 5,
+           refund_amount_usd: 15.00, net_revenue_usd: 34.99, gross_margin_usd: 30.50, net_profit_after_refunds_usd: 15.50}
+        - {order_item_id: 2, order_date_key: 20140501, order_time_key: 1000, product_key: 2, device_key: 1, traffic_key: 5,
+           refund_amount_usd: 0.00, net_revenue_usd: 29.99, gross_margin_usd: 20.50, net_profit_after_refunds_usd: 20.50}

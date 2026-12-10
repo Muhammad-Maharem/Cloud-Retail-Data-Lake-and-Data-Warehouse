@@ -1,0 +1,4 @@
+test_id,test_name,page_kind,control_page,variant_page,start_date,end_date,utm_source,utm_campaign
+lander1_vs_home,New landing page /lander-1 against /home (paid search non-brand),landing,/home,/lander-1,2012-06-19,2012-07-29,gsearch,nonbrand
+billing2_vs_billing,New billing page /billing-2 against /billing (all traffic),billing,/billing,/billing-2,2012-09-10,2013-01-05,,
+lander2_vs_lander1,Landing page /lander-2 against /lander-1 (paid search non-brand),landing,/lander-1,/lander-2,2013-01-14,2013-03-10,,nonbrand

@@ -37,6 +37,9 @@ TABLES = {
                                   "segment, first_product FROM main_dwh.mart_customer_rfm",
     "main_snapshots.snap_products": "SELECT product_id, product_name, dbt_valid_from, dbt_valid_to "
                                     "FROM main_snapshots.snap_products",
+    "main_dwh.mart_funnel": "SELECT * FROM main_dwh.mart_funnel",
+    "main_dwh.mart_ab_tests": "SELECT * FROM main_dwh.mart_ab_tests",
+    "main_dwh.mart_product_pairs": "SELECT * FROM main_dwh.mart_product_pairs",
 }
 
 con = duckdb.connect(str(DB_PATH), read_only=True)

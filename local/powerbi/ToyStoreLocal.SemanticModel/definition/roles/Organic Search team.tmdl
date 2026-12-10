@@ -1,0 +1,7 @@
+/// Row-level security: members see only Organic Search sessions and orders (the filter flows from
+/// gold_dim_traffic to the fact table). Try it in Power BI Desktop: Modeling > View as > Organic Search team.
+role 'Organic Search team'
+	modelPermission: read
+
+	tablePermission gold_dim_traffic = [channel_group] = "Organic Search"
+

@@ -12,6 +12,7 @@ writing small CSV files to data/landing/; each run of this DAG:
   dbt_test           all tests, including reconciliation and "every fact key resolves"
   source_freshness   how long since each ODS table got new rows
   data_health        no unexplained rows and no fact row without a key, or a Telegram alert
+  revenue_check      a Telegram warning if the last full day's revenue is far from the week before
   export_curated     writes the star schema to data/curated/ again
   run_report         what this run did and where the watermark is now
 
@@ -30,7 +31,7 @@ from airflow.providers.standard.operators.python import PythonOperator, ShortCir
 from airflow.sdk import DAG, Param
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # dags/alerts.py sits next to this file
-from alerts import check_health, task_failed  # noqa: E402
+from alerts import check_health, check_revenue_anomaly, task_failed  # noqa: E402
 
 PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
 DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
@@ -95,6 +96,7 @@ with DAG(
     dbt_test = BashOperator(task_id="dbt_test", bash_command=f"{DBT} test", env=ENV)
     source_freshness = BashOperator(task_id="source_freshness", bash_command=f"{DBT} source freshness", env=ENV)
     data_health = PythonOperator(task_id="data_health", python_callable=check_health, op_args=[DB])
+    revenue_check = PythonOperator(task_id="revenue_check", python_callable=check_revenue_anomaly, op_args=[DB])
     export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
 
     run_report = BashOperator(
@@ -110,4 +112,4 @@ with DAG(
     )
 
     (check_new_data >> incremental_load >> dbt_snapshot >> dbt_run >> dbt_test >> source_freshness
-     >> data_health >> export_curated >> run_report)
+     >> data_health >> revenue_check >> export_curated >> run_report)

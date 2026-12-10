@@ -24,7 +24,7 @@ from airflow.providers.standard.operators.python import PythonOperator
 from airflow.sdk import DAG, Param
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # dags/alerts.py sits next to this file
-from alerts import check_health, task_failed  # noqa: E402
+from alerts import check_health, check_revenue_anomaly, task_failed  # noqa: E402
 
 PROJECT = os.environ.get("TOYSTORE_PROJECT_DIR", str(Path(__file__).resolve().parents[1]))
 DB = os.environ.get("DUCKDB_PATH", f"{PROJECT}/data/warehouse/toystore.duckdb")
@@ -71,7 +71,7 @@ with DAG(
                                     bash_command=f"{DBT} test --select staging assert_reconciliation_balanced", env=ENV)
     # SCD Type 2 history of the products (dbt_project/snapshots/snap_products.yml)
     dbt_snapshot = BashOperator(task_id="dbt_snapshot", bash_command=f"{DBT} snapshot", env=ENV)
-    dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} run --select marts --full-refresh", env=ENV)
+    dbt_run_marts = BashOperator(task_id="dbt_run_marts", bash_command=f"{DBT} seed && {DBT} run --select marts --full-refresh", env=ENV)
     dbt_test_marts = BashOperator(task_id="dbt_test_marts",
                                   bash_command=f"{DBT} test --select marts assert_fact_keys_resolve", env=ENV)
 
@@ -79,6 +79,7 @@ with DAG(
     source_freshness = BashOperator(task_id="source_freshness", bash_command=f"{DBT} source freshness", env=ENV)
     # every row accounted for and every fact key resolved, or a Telegram alert and a failed task
     data_health = PythonOperator(task_id="data_health", python_callable=check_health, op_args=[DB])
+    revenue_check = PythonOperator(task_id="revenue_check", python_callable=check_revenue_anomaly, op_args=[DB])
 
     export_curated = BashOperator(task_id="export_curated", bash_command=f"cd {PROJECT} && python scripts/export_curated.py", env=ENV)
 
@@ -95,4 +96,4 @@ with DAG(
     )
 
     (make_dirty_copy >> validate_raw >> load_ods >> dbt_run_staging >> dbt_test_staging >> dbt_snapshot
-     >> dbt_run_marts >> dbt_test_marts >> source_freshness >> data_health >> export_curated >> run_report)
+     >> dbt_run_marts >> dbt_test_marts >> source_freshness >> data_health >> revenue_check >> export_curated >> run_report)

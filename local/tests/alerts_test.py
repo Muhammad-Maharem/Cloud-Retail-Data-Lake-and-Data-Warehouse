@@ -4,6 +4,7 @@
   2. with settings, the right message goes to the Telegram API (the call is intercepted, nothing is sent)
   3. task_failed builds a message from an Airflow-like context
   4. check_health passes on a good warehouse and fails, with an alert, when a fact row loses a key
+  5. the revenue check flags Black Friday 2014 and stays quiet on an ordinary week
 """
 import os
 import shutil
@@ -73,6 +74,18 @@ def main():
         except ValueError:
             pass
         assert len(sent) == before + 1 and "missing key: 1" in sent[-1][1]["text"][0]
+
+        # 5. revenue anomaly: score real days by cutting the series right after them
+        with duckdb.connect(DB, read_only=True) as con:
+            series = alerts.daily_revenue(con)
+        days = [str(d) for d, _ in series]
+        black_friday = alerts.revenue_anomaly(series[:days.index("2014-11-28") + 2])
+        assert black_friday["day"] == "2014-11-28" and black_friday["anomaly"] and black_friday["z"] > 3
+        quiet = alerts.revenue_anomaly(series[:days.index("2014-10-15") + 2])
+        assert quiet["day"] == "2014-10-15" and not quiet["anomaly"]
+        before = len(sent)
+        assert alerts.check_revenue_anomaly(DB)["day"] == days[-2]
+        assert len(sent) in (before, before + 1)
     print(f"alerts ok: {len(sent)} messages built, none sent")
 
 

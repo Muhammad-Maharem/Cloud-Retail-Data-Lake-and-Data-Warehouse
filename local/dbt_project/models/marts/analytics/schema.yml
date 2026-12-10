@@ -1,0 +1,115 @@
+version: 2
+
+models:
+
+  - name: mart_funnel
+    description: >
+      Website conversion funnel: sessions per day, traffic source, device and landing page, and how
+      many of them reached /products, a product page, /cart, /shipping, billing and the order.
+    columns:
+      - name: session_date
+        data_tests: [not_null]
+      - name: traffic_source
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['gsearch', 'bsearch', 'socialbook', 'organic', 'direct']
+      - name: landing_page
+        data_tests: [not_null]
+      - name: sessions
+        data_tests: [not_null]
+    data_tests:
+      - funnel_steps_never_grow
+
+  - name: mart_ab_tests
+    description: >
+      One row per A/B test and page version (control or variant): sessions, bounces, orders and their
+      rates. The tests come from the seed ab_tests.
+    columns:
+      - name: test_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('ab_tests')
+                field: test_id
+      - name: version
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['control', 'variant']
+
+  - name: mart_product_pairs
+    description: >
+      Market basket rules "orders with product A also have product B", with support, confidence and lift,
+      counted over orders placed since the shop first allowed more than one product per order.
+    columns:
+      - name: product_a
+        data_tests: [not_null]
+      - name: product_b
+        data_tests: [not_null]
+      - name: confidence
+        data_tests: [not_null]
+
+seeds:
+  - name: ab_tests
+    description: "The A/B tests the shop ran: which pages were compared, for which traffic and between which dates."
+    columns:
+      - name: test_id
+        data_tests: [unique, not_null]
+
+unit_tests:
+
+  - name: funnel_counts_each_step_once_per_session
+    description: "Two sessions: one bounces on /home, one goes all the way to the order. Viewing /products twice counts once."
+    model: mart_funnel
+    given:
+      - input: ref('stg_website_pageviews')
+        rows:
+          - {website_pageview_id: 1, website_session_id: 10, pageview_url: '/home'}
+          - {website_pageview_id: 2, website_session_id: 20, pageview_url: '/lander-1'}
+          - {website_pageview_id: 3, website_session_id: 20, pageview_url: '/products'}
+          - {website_pageview_id: 4, website_session_id: 20, pageview_url: '/the-original-mr-fuzzy'}
+          - {website_pageview_id: 5, website_session_id: 20, pageview_url: '/products'}
+          - {website_pageview_id: 6, website_session_id: 20, pageview_url: '/cart'}
+          - {website_pageview_id: 7, website_session_id: 20, pageview_url: '/shipping'}
+          - {website_pageview_id: 8, website_session_id: 20, pageview_url: '/billing-2'}
+          - {website_pageview_id: 9, website_session_id: 20, pageview_url: '/thank-you-for-your-order'}
+      - input: ref('stg_website_sessions')
+        rows:
+          - {website_session_id: 10, created_at: '2014-05-01 10:00:00', utm_source: null, utm_campaign: null, device_type: 'mobile', http_referer: null}
+          - {website_session_id: 20, created_at: '2014-05-01 11:00:00', utm_source: 'gsearch', utm_campaign: 'nonbrand', device_type: 'desktop', http_referer: 'https://www.gsearch.com'}
+    expect:
+      rows:
+        - {session_date: '2014-05-01', traffic_source: 'direct', landing_page: '/home', sessions: 1, bounces: 1,
+           reached_products: 0, reached_product_page: 0, reached_cart: 0, reached_shipping: 0, reached_billing: 0, orders: 0}
+        - {session_date: '2014-05-01', traffic_source: 'gsearch', landing_page: '/lander-1', sessions: 1, bounces: 0,
+           reached_products: 1, reached_product_page: 1, reached_cart: 1, reached_shipping: 1, reached_billing: 1, orders: 1}
+
+  - name: product_pairs_confidence_and_lift
+    description: >
+      Four orders on one day: {A,B}, {A,B}, {A}, {C}. Orders with A also have B 2 times out of 3,
+      B is in 2 of 4 orders, so confidence(A->B) = 0.6667 and lift = 0.6667 / 0.5 = 1.333.
+    model: mart_product_pairs
+    given:
+      - input: ref('fact_order_items')
+        rows:
+          - {order_id: 1, product_key: 1, order_date_key: 20140501}
+          - {order_id: 1, product_key: 2, order_date_key: 20140501}
+          - {order_id: 2, product_key: 1, order_date_key: 20140501}
+          - {order_id: 2, product_key: 2, order_date_key: 20140501}
+          - {order_id: 3, product_key: 1, order_date_key: 20140501}
+          - {order_id: 4, product_key: 3, order_date_key: 20140501}
+      - input: ref('dim_product')
+        rows:
+          - {product_key: 1, product_name: 'A'}
+          - {product_key: 2, product_name: 'B'}
+          - {product_key: 3, product_name: 'C'}
+      - input: ref('dim_date')
+        rows:
+          - {date_key: 20140501, date_day: '2014-05-01'}
+    expect:
+      rows:
+        - {product_a: 'A', product_b: 'B', orders_together: 2, orders_with_a: 3, orders_with_b: 2, orders_in_window: 4, support: 0.5, confidence: 0.6667, lift: 1.333}
+        - {product_a: 'B', product_b: 'A', orders_together: 2, orders_with_a: 2, orders_with_b: 3, orders_in_window: 4, support: 0.5, confidence: 1.0, lift: 1.333}

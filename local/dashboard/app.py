@@ -37,6 +37,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import ask
+import insights
 from modeling import build_html
 
 HERE = Path(__file__).resolve().parent
@@ -147,13 +148,13 @@ div[data-testid="stFormSubmitButton"] > button {{ background: linear-gradient(13
     color: #FFFFFF; font-weight: 600; border-radius: 12px; height: 48px; }}
 div[data-testid="stFormSubmitButton"] > button p {{ color: #FFFFFF; }}
 
-.stTabs [data-baseweb="tab-list"] {{ gap: 10px; background: {T['card']}; padding: 10px; border-radius: 16px;
+.stTabs [data-baseweb="tab-list"], .stTabs [role="tablist"] {{ flex-wrap: wrap; gap: 10px; background: {T['card']}; padding: 10px; border-radius: 16px;
     border: 1px solid {T['line']}; box-shadow: {T['shadow']}; overflow-x: auto; }}
-.stTabs [data-baseweb="tab"] {{ height: 56px; padding: 0 24px; border-radius: 12px; background: transparent; }}
-.stTabs [data-baseweb="tab"] p {{ color: {T['muted']}; font-weight: 700; font-size: 18px; }}
+.stTabs [data-baseweb="tab"], .stTabs [role="tab"] {{ height: 56px; padding: 0 24px; border-radius: 12px; background: transparent; }}
+.stTabs [data-baseweb="tab"] p, .stTabs [role="tab"] p {{ color: {T['muted']}; font-weight: 700; font-size: 18px; }}
 .stTabs [aria-selected="true"] {{ background: {TEAL if DARK else NAVY} !important; }}
 .stTabs [aria-selected="true"] p {{ color: #FFFFFF !important; }}
-.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"], .stTabs .react-aria-SelectionIndicator {{ display: none; }}
 
 [data-testid="stPlotlyChart"] {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 16px;
     padding: 8px 6px 2px 6px; box-shadow: {T['shadow']}; }}
@@ -338,7 +339,7 @@ if DARK:
     color: transparent !important; }}
 .ins {{ background: linear-gradient(160deg, rgba(34,211,238,.08), rgba(168,85,247,.06)); }}
 .ins .a {{ color: {TEAL} !important; }}
-.stTabs [data-baseweb="tab-list"] {{ background: rgba(10,20,40,.7); backdrop-filter: blur(8px); }}
+.stTabs [data-baseweb="tab-list"], .stTabs [role="tablist"] {{ background: rgba(10,20,40,.7); backdrop-filter: blur(8px); }}
 .stTabs [aria-selected="true"] {{ background: linear-gradient(90deg, {TEAL}, {VIOLET}) !important; box-shadow: 0 0 20px {GLOW}; }}
 .stTabs [aria-selected="true"] p {{ color: #04111F !important; font-weight: 800; }}
 div.stButton button, div.stDownloadButton button, a[data-testid^="stBaseLinkButton"] {{
@@ -768,9 +769,9 @@ html = "".join(f"""<div class="kcard" style="--c:{c}"><div class="top"><div clas
 {spark(MF[col].tolist() if len(MF) else [], c)}</div>""" for h, ic, v, sub, col, c, up in cards)
 st.markdown(f'<div class="kgrid">{html}</div>', unsafe_allow_html=True)
 
-(T_OVER, T_PROD, T_CHAN, T_CUST, T_TIME, T_CMP, T_EXP, T_ASK, T_MOD, T_PIPE) = st.tabs(
-    ["📊 Overview", "🧸 Products", "📣 Channels", "👥 Customers", "🕒 Time patterns", "⚖️ Compare", "🔎 Explorer",
-     "🤖 Ask your data", "🧬 Modeling", "🛡️ Pipeline"])
+(T_OVER, T_PROD, T_CHAN, T_FUN, T_CUST, T_TIME, T_CMP, T_EXP, T_ASK, T_MOD, T_PIPE) = st.tabs(
+    ["📊 Overview", "🧸 Products", "📣 Channels", "🧭 Funnel & A/B", "👥 Customers", "🕒 Time patterns", "⚖️ Compare",
+     "🔎 Explorer", "🤖 Ask your data", "🧬 Modeling", "🛡️ Pipeline"])
 
 # ======================= Overview =======================
 with T_OVER:
@@ -979,6 +980,145 @@ with T_CHAN:
         fig = px.imshow(cd, text_auto="$.3s", aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, SKY]])
         fig.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="")
         chart(style(fig, 360, "Net revenue: channel × device"))
+
+# ======================= Funnel & A/B =======================
+SOURCE_CHANNEL = {"gsearch": "Paid Search", "bsearch": "Paid Search", "socialbook": "Paid Social",
+                  "organic": "Organic Search", "direct": "Direct"}
+STEPS = [("sessions", "Landed"), ("reached_products", "Products page"), ("reached_product_page", "A product"),
+         ("reached_cart", "Cart"), ("reached_shipping", "Shipping"), ("reached_billing", "Billing"),
+         ("orders", "Order placed")]
+
+
+@st.cache_data(ttl=60)
+def funnel_data(live):
+    df = q("SELECT * FROM main_dwh.mart_funnel")
+    df["session_date"] = pd.to_datetime(df["session_date"]).dt.date
+    df["channel"] = df.traffic_source.map(SOURCE_CHANNEL).fillna("Unknown")
+    return df
+
+
+@st.cache_data(ttl=60)
+def ab_data(live):
+    return q("SELECT * FROM main_dwh.mart_ab_tests ORDER BY start_date, test_id, version")
+
+
+@st.cache_data(ttl=60)
+def basket_data(live):
+    return q("SELECT * FROM main_dwh.mart_product_pairs ORDER BY confidence DESC")
+
+
+with T_FUN:
+    section("Funnel", "Where visitors drop off",
+            "Every session followed page by page, from the landing page to the order. Uses the date, channel and "
+            "device filters, plus the landing page picker below.")
+    FD = funnel_data(LIVE)
+    fd = FD[(FD.session_date >= d_from) & (FD.session_date <= d_to) & FD.channel.isin(pick["f_channel"])
+            & FD.device_type.isin(pick["f_device"])]
+    pages = sorted(fd.landing_page.unique().tolist())
+    lp_pick = st.multiselect("Landing pages", pages, default=pages, key="f_landing")
+    fd = fd[fd.landing_page.isin(lp_pick or pages)]
+    if fd.empty or fd.sessions.sum() == 0:
+        st.info("No sessions in the current filters.")
+    else:
+        tot = fd[[c for c, _ in STEPS] + ["bounces"]].sum()
+        vals = [int(tot[c]) for c, _ in STEPS]
+        drops = [(STEPS[i][1], STEPS[i + 1][1], 1 - vals[i + 1] / vals[i] if vals[i] else 0) for i in range(len(vals) - 1)]
+        worst = max(drops, key=lambda d: d[2])
+        st.markdown('<div class="igrid">' + "".join(
+            f'<div class="ins"><div class="e">{e}</div><div class="a">{a}</div><div class="b">{b}</div></div>' for e, a, b in [
+                ("🚪", "Bounce rate", f"<b>{tot.bounces / tot.sessions:.1%}</b> of sessions saw one page and left."),
+                ("🕳️", "Biggest drop", f"<b>{worst[2]:.0%}</b> of visitors stop between <b>{worst[0]}</b> and <b>{worst[1]}</b>."),
+                ("🛒", "Cart to order", f"<b>{vals[6] / vals[3]:.1%}</b> of carts became an order." if vals[3] else "No carts."),
+                ("🎯", "Session to order", f"<b>{vals[6] / vals[0]:.2%}</b> overall, from {vals[0]:,} sessions."),
+            ]) + "</div>", unsafe_allow_html=True)
+        a, b = st.columns([1.2, 1])
+        with a:
+            fig = go.Figure(go.Funnel(y=[l for _, l in STEPS], x=vals, textinfo="value+percent previous",
+                                      marker=dict(color=[SKY, VIOLET, TEAL, AMBER, CORAL, OLIVE, TEAL]),
+                                      connector=dict(line=dict(color=T["line"]))))
+            chart(style(fig, 420, "Sessions at each step (and % of the step before)"))
+        with b:
+            by = fd.groupby("device_type")[[c for c, _ in STEPS]].sum()
+            rate = pd.DataFrame({lbl: by[STEPS[i + 1][0]] / by[STEPS[i][0]].where(by[STEPS[i][0]] > 0)
+                                 for i, (_, lbl) in enumerate(STEPS[1:])}).T.reset_index(names="step")
+            rate = rate.melt(id_vars="step", var_name="device", value_name="rate")
+            fig = px.bar(rate, x="rate", y="step", color="device", barmode="group", orientation="h",
+                         color_discrete_sequence=[TEAL, AMBER])
+            fig.update_layout(xaxis_tickformat=".0%", yaxis_title="", xaxis_title="Share that moved on to this step",
+                              yaxis=dict(autorange="reversed"))
+            chart(style(fig, 420, "Step by step: desktop against mobile"))
+        lp = fd.groupby("landing_page")[["sessions", "bounces", "orders"]].sum()
+        lp = lp[lp.sessions > 0].assign(bounce_rate=lambda x: x.bounces / x.sessions,
+                                        conversion=lambda x: x.orders / x.sessions).reset_index()
+        st.dataframe(lp.sort_values("sessions", ascending=False), hide_index=True, width="stretch", column_config={
+            "landing_page": "Landing page", "sessions": st.column_config.NumberColumn("Sessions", format="%d"),
+            "bounces": st.column_config.NumberColumn("Bounces", format="%d"),
+            "orders": st.column_config.NumberColumn("Orders", format="%d"),
+            "bounce_rate": st.column_config.ProgressColumn("Bounce rate", format="percent", min_value=0, max_value=1),
+            "conversion": st.column_config.ProgressColumn("Conversion", format="percent", min_value=0,
+                                                          max_value=float(max(lp.conversion.max(), 0.01)))})
+
+    section("A/B tests", "Did the new pages win?",
+            "The page tests the shop really ran, each over its own dates and traffic (these ignore the filters). "
+            "A difference counts as real when the p-value is under 0.05, that is less than a 5% chance it is luck.")
+    AB = ab_data(LIVE)
+    for test_id, g in AB.groupby("test_id", sort=False):
+        ctl, var = g[g.version == "control"], g[g.version == "variant"]
+        if ctl.empty or var.empty:
+            continue
+        ctl, var = ctl.iloc[0], var.iloc[0]
+        conv = insights.two_proportion_test(ctl.orders, ctl.sessions, var.orders, var.sessions)
+        bnc = insights.two_proportion_test(ctl.bounces, ctl.sessions, var.bounces, var.sessions)
+        st.markdown(f"**{ctl.test_name}** · {pd.Timestamp(ctl.start_date):%d %b %Y} to "
+                    f"{pd.Timestamp(ctl.end_date):%d %b %Y} · {int(ctl.sessions + var.sessions):,} sessions")
+        c1, c2, c3, c4 = st.columns([1, 1, 1, 1.5])
+        c1.metric(f"Conversion on {ctl.page}", f"{conv['rate_a']:.2%}", f"{int(ctl.orders):,} orders", delta_color="off")
+        c2.metric(f"Conversion on {var.page}", f"{conv['rate_b']:.2%}", f"{conv['lift']:+.0%} relative")
+        c3.metric("p-value (conversion)", f"{conv['p_value']:.4f}" if conv["p_value"] >= 0.0001 else "< 0.0001",
+                  "real difference" if conv["p_value"] < 0.05 else "could be luck",
+                  delta_color="normal" if conv["p_value"] < 0.05 else "off")
+        if ctl.page_kind == "landing":
+            pb = bnc["p_value"]
+            real = ("real, p < 0.0001" if pb < 0.0001 else f"real, p = {pb:.4f}") if pb < 0.05 else "could be luck"
+            verdict = f"Bounce rate went from {bnc['rate_a']:.1%} to {bnc['rate_b']:.1%} ({real})."
+        else:
+            verdict = "Sessions are counted from the moment they reached a billing page."
+        c4.markdown(f"<div class='ins'><div class='b'>The 95% range for the change in conversion is "
+                    f"<b>{conv['ci_low'] * 100:+.2f}</b> to <b>{conv['ci_high'] * 100:+.2f}</b> percentage points. {verdict}</div></div>",
+                    unsafe_allow_html=True)
+
+    section("Basket", "What sells together",
+            "Rules of the form \"orders with A also have B\", counted on orders placed since the shop allowed "
+            "more than one product per order. Confidence: how often B comes with A. Lift: above 1 means more often "
+            "than chance.")
+    BK = basket_data(LIVE)
+    if BK.empty:
+        st.info("No multi-product orders yet.")
+    else:
+        short = {"The Original Mr. Fuzzy": "Mr. Fuzzy", "The Forever Love Bear": "Love Bear",
+                 "The Birthday Sugar Panda": "Sugar Panda", "The Hudson River Mini bear": "Mini Bear"}
+        BK = BK.assign(a=BK.product_a.map(short).fillna(BK.product_a), b=BK.product_b.map(short).fillna(BK.product_b))
+        a, b = st.columns([1, 1.2])
+        with a:
+            mat = BK.pivot_table(index="a", columns="b", values="confidence")
+            fig = px.imshow(mat, text_auto=".0%", aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, VIOLET]],
+                            labels=dict(x="…also has", y="Orders with", color="Confidence"))
+            fig.update_layout(coloraxis_showscale=False)
+            fig.update_xaxes(tickangle=0)
+            chart(style(fig, 380, "Confidence, row → column"))
+        with b:
+            top = BK.iloc[0]
+            st.markdown(f"<div class='ins'><div class='e'>💡</div><div class='a'>Strongest rule</div><div class='b'>"
+                        f"<b>{top.confidence:.0%}</b> of orders with <b>{top.product_a}</b> also have "
+                        f"<b>{top.product_b}</b> ({int(top.orders_together):,} orders since "
+                        f"{pd.Timestamp(top.window_start):%b %Y}).</div></div>", unsafe_allow_html=True)
+            st.dataframe(BK[["a", "b", "orders_together", "confidence", "lift"]],
+                         hide_index=True, width="stretch", height=290, column_config={
+                             "a": "Orders with", "b": "…also have",
+                             "orders_together": st.column_config.NumberColumn("Orders", format="%d"),
+                             "confidence": st.column_config.ProgressColumn("Confidence", format="percent",
+                                                                           min_value=0, max_value=1),
+                             "lift": st.column_config.NumberColumn("Lift", format="%.2f")})
 
 # ======================= Customers =======================
 with T_CUST:
@@ -1192,6 +1332,34 @@ with T_TIME:
                                    hovertemplate="%{text}<br>$%{z:,.0f}<extra></extra>", showscale=False))
         fig.update_layout(xaxis=dict(showticklabels=False, showgrid=False), yaxis=dict(autorange="reversed", showgrid=False))
         chart(style(fig, 270, f"Daily net revenue, {cy}"))
+
+    section("Forecast", "The next 30 days",
+            "Each day is forecast twice and the two are averaged: the same weekday a year earlier, grown by how much "
+            "the last 8 weeks grew on a year before, and the average of that weekday over the last 8 weeks. "
+            "Uses all orders, not the filters. The band holds 90% of the days in twelve backtests.")
+    full = data.groupby("date_day").net.sum()
+    full.index = pd.to_datetime(full.index)
+    full = full.asfreq("D", fill_value=0.0).iloc[:-1]  # the newest day is still filling up
+    if len(full) > 56 + 364 + 30:
+        fc, err, worst = insights.fit_forecast(full, 30)
+        hist = full.iloc[-120:]
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=list(fc.day) + list(fc.day)[::-1], y=list(fc.high) + list(fc.low)[::-1],
+                                 fill="toself", fillcolor="rgba(34,211,238,.15)" if DARK else "rgba(15,118,110,.12)",
+                                 line=dict(width=0), hoverinfo="skip", name="90% band"))
+        fig.add_trace(go.Scatter(x=hist.index, y=hist.values, name="Actual", line=dict(color=SKY, width=1.6)))
+        fig.add_trace(go.Scatter(x=fc.day, y=fc.forecast, name="Forecast", line=dict(color=TEAL, width=2.4, dash="dot")))
+        fig.update_layout(yaxis_tickprefix="$", xaxis_title="", yaxis_title="Net revenue per day")
+        a, b = st.columns([2.2, 1])
+        with a:
+            chart(style(fig, 380, "Daily net revenue: last 4 months and the next 30 days"))
+        with b:
+            st.metric("Forecast, next 30 days", money(fc.forecast.sum()),
+                      f"last 30 days: {money(full.iloc[-30:].sum())}", delta_color="off")
+            st.metric("Backtest error of the 30-day total", f"{err:.1%}", f"worst of 12: {worst:.1%}", delta_color="off")
+            st.caption(f"Forecast from {fc.day.iloc[0]:%d %b %Y} to {fc.day.iloc[-1]:%d %b %Y}.")
+    else:
+        st.info("The forecast needs more than a year of daily data.")
 
 # ======================= Compare =======================
 with T_CMP:

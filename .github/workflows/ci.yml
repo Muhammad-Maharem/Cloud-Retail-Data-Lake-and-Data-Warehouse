@@ -74,8 +74,11 @@ jobs:
       - name: Ask-your-data guardrails (ready-made questions run, unsafe SQL is refused)
         run: python tests/ask_test.py
 
-      - name: Alerts and the data health check
+      - name: Alerts, the data health check and the revenue anomaly check
         run: python tests/alerts_test.py
+
+      - name: Funnel, A/B test statistics and the revenue forecast
+        run: python tests/insights_test.py
 
       - name: Build the dbt docs site (models, tests, lineage graph)
         run: |
