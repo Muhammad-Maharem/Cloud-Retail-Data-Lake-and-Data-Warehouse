@@ -431,6 +431,8 @@ def _q(sql, live):
                 continue
             try:
                 return con.sql(sql).df()
+            except duckdb.CatalogException:  # a table the warehouse has not built yet: use the snapshot
+                break
             finally:
                 con.close()
     return connection().sql(sql).df()
