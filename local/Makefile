@@ -38,7 +38,7 @@ test: data
 	python3 scripts/inject_issues.py && python3 scripts/validate_raw.py --source raw_dirty --run-id test-dirty
 	python3 scripts/validate_raw.py --source raw --run-id test-full && python3 scripts/load_to_ods.py --mode full
 	cd dbt_project && dbt build --full-refresh && dbt source freshness
-	python3 tests/scd2_products_test.py && python3 tests/alerts_test.py
+	tmp_db=$$(mktemp -u /tmp/toystore_scd2_XXXXXX.duckdb); cp "$(DUCKDB_PATH)" "$$tmp_db" && DUCKDB_PATH="$$tmp_db" python3 tests/scd2_products_test.py; rc=$$?; rm -f "$$tmp_db"; test $$rc -eq 0 && python3 tests/alerts_test.py
 
 stop:
 	docker compose stop

@@ -63,17 +63,18 @@ def main():
 
         # 4. health check: passes on the real warehouse, fails on a copy with a broken key
         assert alerts.check_health(DB)["unexplained"] == 0
-        tmp = Path(tempfile.mkdtemp()) / "broken.duckdb"
-        shutil.copy(DB, tmp)
-        with duckdb.connect(str(tmp)) as con:
-            con.execute("UPDATE main_dwh.fact_order_items SET product_key = NULL WHERE order_item_id = 1")
-        before = len(sent)
-        try:
-            alerts.check_health(str(tmp))
-            raise AssertionError("check_health should have failed")
-        except ValueError:
-            pass
-        assert len(sent) == before + 1 and "missing key: 1" in sent[-1][1]["text"][0]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td) / "broken.duckdb"
+            shutil.copy(DB, tmp)
+            with duckdb.connect(str(tmp)) as con:
+                con.execute("UPDATE main_dwh.fact_order_items SET product_key = NULL WHERE order_item_id = 1")
+            before = len(sent)
+            try:
+                alerts.check_health(str(tmp))
+                raise AssertionError("check_health should have failed")
+            except ValueError:
+                pass
+            assert len(sent) == before + 1 and "missing key: 1" in sent[-1][1]["text"][0]
 
         # 5. revenue anomaly: score real days by cutting the series right after them
         with duckdb.connect(DB, read_only=True) as con:

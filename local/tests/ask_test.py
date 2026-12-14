@@ -25,6 +25,10 @@ BLOCKED = [
     "ATTACH '/tmp/other.duckdb'",
     "SELECT getenv('HOME')",
     "PRAGMA database_list",
+    'SELECT * FROM "ops"."load_log"',
+    "SELECT * FROM ops . load_log",
+    "SELECT * FROM memory.ops.load_log",
+    "SELECT * FROM duckdb_tables()",
 ]
 
 
@@ -57,6 +61,9 @@ def main():
 
     # the model's answer is cleaned of fences and comments before the check
     assert ask.clean("```sql\nSELECT 1 -- note\n;```") == "SELECT 1"
+    assert ask.clean("SELECT '-- not a comment' AS s -- real comment") == "SELECT '-- not a comment' AS s"
+    ok, why = ask.validate(ask.clean("SELECT * FROM main_dwh.dim_product WHERE product_name = 'gift set'"))
+    assert ok, f"valid string literal query blocked: {why}"
 
 
 if __name__ == "__main__":

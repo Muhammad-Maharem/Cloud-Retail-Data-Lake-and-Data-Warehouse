@@ -46,7 +46,7 @@ def sh(cmd, cwd=ROOT):
 
 
 def load_and_build():
-    out = sh("python scripts/incremental_load.py")
+    out = sh(f'"{sys.executable}" scripts/incremental_load.py')
     sh("dbt build --quiet", cwd=ROOT / "dbt_project")
     return out
 

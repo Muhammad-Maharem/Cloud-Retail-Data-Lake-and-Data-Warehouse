@@ -60,7 +60,9 @@ Step "Initial load (toystore_pipeline, source = initial)"
 '{"source":"initial"}' | Set-Content -Encoding ascii (Join-Path $PSScriptRoot "data\demo_conf.json")
 $runId = "demo_" + (Get-Date -Format "yyyyMMddTHHmmss")
 docker compose exec airflow airflow dags unpause toystore_pipeline | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "failed to unpause toystore_pipeline" }
 docker compose exec airflow bash -c "airflow dags trigger toystore_pipeline --run-id $runId --conf `$(cat /opt/airflow/project/data/demo_conf.json)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "failed to trigger toystore_pipeline" }
 Write-Host "run $runId started; follow it at http://localhost:8080"
 $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
 do {
@@ -78,6 +80,7 @@ if ($state -ne "success") { throw "the initial load failed: open http://localhos
 if ($Stream) {
     Step "Streaming the 2015 events through Kafka"
     docker compose exec airflow airflow dags unpause toystore_incremental | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "failed to unpause toystore_incremental" }
     docker compose run --rm producer --speed 86400
     Write-Host "events sent; toystore_incremental loads them every 5 minutes"
 }
