@@ -17,6 +17,8 @@ devices as (
             'Unknown'
         ) as device_type
     from sessions
+    union
+    select 'Unknown' as device_type
 
 )
 

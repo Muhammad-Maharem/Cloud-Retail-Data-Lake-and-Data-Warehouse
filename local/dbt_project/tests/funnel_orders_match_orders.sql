@@ -4,4 +4,4 @@
 select
     (select sum(orders) from {{ ref('mart_funnel') }})   as funnel_orders,
     (select count(distinct order_id) from {{ ref('fact_order_items') }}) as orders
-where (select sum(orders) from {{ ref('mart_funnel') }}) <> (select count(distinct order_id) from {{ ref('fact_order_items') }})
+where coalesce((select sum(orders) from {{ ref('mart_funnel') }}), -1) <> coalesce((select count(distinct order_id) from {{ ref('fact_order_items') }}), -1)

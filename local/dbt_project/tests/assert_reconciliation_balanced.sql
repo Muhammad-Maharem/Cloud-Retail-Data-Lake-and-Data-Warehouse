@@ -2,4 +2,4 @@
 -- Any row returned here is an unexplained difference and fails the test.
 select *
 from {{ source('dq', 'reconciliation') }}
-where unexplained_diff <> 0
+where unexplained_diff is null or unexplained_diff <> 0
