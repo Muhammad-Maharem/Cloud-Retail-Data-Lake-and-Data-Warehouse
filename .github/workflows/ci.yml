@@ -149,6 +149,9 @@ jobs:
           done
           python -m py_compile cloud/notebooks/*.py
 
+      - name: Fabric items exported with the CLI are valid
+        run: python cloud/fabric/validate_items.py
+
       - name: No keys committed
         run: |
           if grep -rInE "SharedAccessKey=|AccountKey=|sv=20[0-9]{2}-|Bearer [A-Za-z0-9._-]{20,}" \
