@@ -1,0 +1,21 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = 1
+
+annotation PBI_QueryOrder = ["DirectLake - lh_raw"]
+
+annotation PBI_ProTooling = ["DirectLakeOnOneLakeInWeb", "SLL"]
+
+ref table gold_dim_date
+ref table gold_dim_device
+ref table gold_dim_product
+ref table gold_dim_time
+ref table gold_dim_traffic
+ref table gold_fact_order_items
+

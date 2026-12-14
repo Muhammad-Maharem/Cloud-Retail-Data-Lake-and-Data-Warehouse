@@ -1,0 +1,29 @@
+{
+    "formatVersion": "202502",
+    "computeEngineSettings": {
+        "allowModernEvaluationEngine": true
+    },
+    "name": "bronze layer",
+    "queryGroups": [],
+    "documentLocale": "en-US",
+    "queriesMetadata": {
+        "DefaultDestination": {
+            "queryId": "3a7a4aa9-5fb1-4c87-82d1-06d3ae097b44",
+            "queryName": "DefaultDestination",
+            "isHidden": true,
+            "loadEnabled": false
+        },
+        "bronze_order_lines": {
+            "queryId": "da7dd83d-e933-476d-a172-92f7ca982eaa",
+            "queryName": "bronze_order_lines",
+            "loadEnabled": false
+        }
+    },
+    "connections": [
+        {
+            "path": "Lakehouse",
+            "kind": "Lakehouse",
+            "connectionId": "{\"ClusterId\":\"d98aa716-2632-471a-af69-e3173f11bfef\",\"DatasourceId\":\"8af46c2d-4dab-4a58-a532-5697f1d88deb\"}"
+        }
+    ]
+}

@@ -1,0 +1,54 @@
+{
+    "formatVersion": "202502",
+    "computeEngineSettings": {
+        "allowModernEvaluationEngine": true
+    },
+    "name": "silver layer",
+    "queryGroups": [],
+    "documentLocale": "en-US",
+    "queriesMetadata": {
+        "DefaultDestination": {
+            "queryId": "54e509ca-c406-4229-bfa8-1babe620ab24",
+            "queryName": "DefaultDestination",
+            "isHidden": true,
+            "loadEnabled": false
+        },
+        "silver_dim_date": {
+            "queryId": "fd2c9ef9-f9c9-4f0a-bafc-0a17b9f9fb3c",
+            "queryName": "silver_dim_date",
+            "loadEnabled": false
+        },
+        "silver_dim_device": {
+            "queryId": "2c2c942f-5306-4e23-9a2c-c10be5cf34d3",
+            "queryName": "silver_dim_device",
+            "loadEnabled": false
+        },
+        "silver_dim_product": {
+            "queryId": "f8d86c9c-9dcd-4f60-ace5-77ba0e98f3b9",
+            "queryName": "silver_dim_product",
+            "loadEnabled": false
+        },
+        "silver_dim_time": {
+            "queryId": "e2e6ac11-8923-4cc3-a1b9-73ea688f6433",
+            "queryName": "silver_dim_time",
+            "loadEnabled": false
+        },
+        "silver_dim_traffic": {
+            "queryId": "2b4143f1-2179-4c79-8659-5fcf8c2a6ca5",
+            "queryName": "silver_dim_traffic",
+            "loadEnabled": false
+        },
+        "silver_order_lines": {
+            "queryId": "99594d76-8d4a-4af1-b1f9-ecd739bb09a9",
+            "queryName": "silver_order_lines",
+            "loadEnabled": false
+        }
+    },
+    "connections": [
+        {
+            "path": "Lakehouse",
+            "kind": "Lakehouse",
+            "connectionId": "{\"ClusterId\":\"d98aa716-2632-471a-af69-e3173f11bfef\",\"DatasourceId\":\"8af46c2d-4dab-4a58-a532-5697f1d88deb\"}"
+        }
+    ]
+}

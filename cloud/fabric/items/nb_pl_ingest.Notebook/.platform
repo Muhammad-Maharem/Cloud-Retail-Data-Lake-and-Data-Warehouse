@@ -1,0 +1,12 @@
+{
+    "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+    "metadata": {
+        "type": "Notebook",
+        "displayName": "nb_pl_ingest",
+        "description": "Pipeline step 1: download the CSVs, load the raw_* tables, build the calendar (cells 1-3 of nb_01)"
+    },
+    "config": {
+        "version": "2.0",
+        "logicalId": "00000000-0000-0000-0000-000000000000"
+    }
+}

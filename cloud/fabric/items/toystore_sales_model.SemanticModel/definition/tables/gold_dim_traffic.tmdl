@@ -1,0 +1,65 @@
+table gold_dim_traffic
+	lineageTag: deb5c11f-d1cf-464c-a7b2-4f7c89a55338
+	sourceLineageTag: [dbo].[gold_dim_traffic]
+
+	column traffic_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 9c84d2b1-9479-48a8-b6c8-c91a8b85654c
+		sourceLineageTag: traffic_key
+		summarizeBy: sum
+		sourceColumn: traffic_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column channel_group
+		dataType: string
+		lineageTag: dcd573be-6f58-4d29-a8ba-c03fc4cb6498
+		sourceLineageTag: channel_group
+		summarizeBy: none
+		sourceColumn: channel_group
+
+		annotation SummarizationSetBy = Automatic
+
+	column utm_source
+		dataType: string
+		lineageTag: 53f58082-2410-4a84-9b25-a0cf307121e6
+		sourceLineageTag: utm_source
+		summarizeBy: none
+		sourceColumn: utm_source
+
+		annotation SummarizationSetBy = Automatic
+
+	column utm_campaign
+		dataType: string
+		lineageTag: 873d7d70-be14-4f86-b5a1-7810ca625179
+		sourceLineageTag: utm_campaign
+		summarizeBy: none
+		sourceColumn: utm_campaign
+
+		annotation SummarizationSetBy = Automatic
+
+	column utm_content
+		dataType: string
+		lineageTag: b731b55c-8403-4dde-9b2e-c53cc489e925
+		sourceLineageTag: utm_content
+		summarizeBy: none
+		sourceColumn: utm_content
+
+		annotation SummarizationSetBy = Automatic
+
+	column http_referer
+		dataType: string
+		lineageTag: 75e9bf1c-aa32-4198-abde-2c051c45fd9e
+		sourceLineageTag: http_referer
+		summarizeBy: none
+		sourceColumn: http_referer
+
+		annotation SummarizationSetBy = Automatic
+
+	partition gold_dim_traffic = entity
+		mode: directLake
+		source
+			entityName: gold_dim_traffic
+			expressionSource: 'DirectLake - lh_raw'
+

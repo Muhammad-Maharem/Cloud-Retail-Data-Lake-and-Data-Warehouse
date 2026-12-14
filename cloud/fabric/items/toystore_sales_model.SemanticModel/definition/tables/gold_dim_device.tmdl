@@ -1,0 +1,29 @@
+table gold_dim_device
+	lineageTag: 01da31de-2d3e-448f-9c15-4001309ef546
+	sourceLineageTag: [dbo].[gold_dim_device]
+
+	column device_key
+		dataType: int64
+		formatString: 0
+		lineageTag: e19cde4a-32f7-48cb-a31a-c762b8a331b3
+		sourceLineageTag: device_key
+		summarizeBy: sum
+		sourceColumn: device_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column device_type
+		dataType: string
+		lineageTag: 9b260b10-04fb-4cbd-b5f2-762c827293be
+		sourceLineageTag: device_type
+		summarizeBy: none
+		sourceColumn: device_type
+
+		annotation SummarizationSetBy = Automatic
+
+	partition gold_dim_device = entity
+		mode: directLake
+		source
+			entityName: gold_dim_device
+			expressionSource: 'DirectLake - lh_raw'
+
