@@ -10,5 +10,6 @@ terraform {
 
 provider "azurerm" {
   features {}
-  subscription_id = var.subscription_id
+  subscription_id     = var.subscription_id
+  storage_use_azuread = true # shared keys are off on the lake (main.tf), so storage calls use Entra ID
 }

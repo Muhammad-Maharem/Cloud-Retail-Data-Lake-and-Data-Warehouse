@@ -103,16 +103,24 @@ FROM main_dwh.mart_product_pairs ORDER BY confidence DESC LIMIT 6"""),
 FORBIDDEN = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|attach|detach|copy|export|import|install|load|"
     r"pragma|set|reset|call|checkpoint|vacuum|grant|revoke|begin|commit|rollback|execute|prepare|"
-    r"read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|parquet_scan|glob|getenv|httpfs|sniff_csv)\b",
+    r"read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|parquet_scan|glob|getenv|httpfs|sniff_csv|"
+    r"duckdb_\w*|pragma_\w*|sqlite_master|current_setting|which_secret)\b",
     re.IGNORECASE)
+
+RESTRICTED_SCHEMAS = {"main_dwh", "ods", "ops", "dq", "main_snapshots", "main",
+                      "information_schema", "pg_catalog", "system", "temp"}
 
 
 def clean(sql):
     """Pull the SQL out of a model answer: drop code fences, comments and a trailing semicolon."""
     m = re.search(r"```(?:sql)?\s*(.*?)```", sql, re.DOTALL | re.IGNORECASE)
     sql = m.group(1) if m else sql
-    sql = re.sub(r"--[^\n]*", " ", sql)
-    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
+    sql = re.sub(
+        r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/",
+        lambda match: match.group(0) if match.group(0).startswith("'") else " ",
+        sql,
+        flags=re.DOTALL,
+    )
     return sql.strip().rstrip(";").strip()
 
 
@@ -120,19 +128,21 @@ def validate(sql):
     """(True, '') if the SQL is one read-only query on known tables, else (False, reason)."""
     if not sql:
         return False, "empty query"
-    if ";" in sql:
+    without_strings = re.sub(r"'(?:[^']|'')*'", "''", sql)
+    if ";" in without_strings:
         return False, "only one statement is allowed"
-    if not re.match(r"^(select|with)\b", sql, re.IGNORECASE):
+    if not re.match(r"^(select|with)\b", without_strings, re.IGNORECASE):
         return False, "only SELECT queries are allowed"
-    bad = FORBIDDEN.search(sql)
+    bad = FORBIDDEN.search(without_strings)
     if bad:
         return False, f"'{bad.group(0)}' is not allowed"
-    without_strings = re.sub(r"'(?:[^']|'')*'", "''", sql)
-    for schema, table in re.findall(r"\b([a-z_]+)\.([a-z_]+)\b", without_strings, re.IGNORECASE):
-        name = f"{schema}.{table}".lower()
-        if schema.lower() in {"main_dwh", "ods", "ops", "dq", "main_snapshots", "main", "information_schema",
-                              "pg_catalog", "system", "temp"} and name not in ALLOWED:
-            return False, f"table {name} is not available here"
+    norm = re.sub(r"\s*\.\s*", ".", without_strings.replace('"', ""))
+    for dotted in re.findall(r"\b[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+\b", norm, re.IGNORECASE):
+        parts = dotted.lower().split(".")
+        for schema, table in zip(parts, parts[1:]):
+            name = f"{schema}.{table}"
+            if schema in RESTRICTED_SCHEMAS and name not in ALLOWED:
+                return False, f"table {name} is not available here"
     return True, ""
 
 

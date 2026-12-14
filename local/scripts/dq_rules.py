@@ -109,7 +109,8 @@ class Table:
             df[c] = np.round(num.loc[df.index].astype(float), 2)
         for c in spec.get("ints", []):
             num = pd.to_numeric(df[c], errors="coerce")
-            self.reject(num.isna() & df[c].notna(), "BAD_NUMBER", f"{c} is not a whole number")
+            bad_int = (num.isna() | (num % 1 != 0)) & df[c].notna()
+            self.reject(bad_int, "BAD_NUMBER", f"{c} is not a whole number")
             df = self.df
             df[c] = num.loc[df.index].astype("Int64")
         for c in spec.get("bools", []):

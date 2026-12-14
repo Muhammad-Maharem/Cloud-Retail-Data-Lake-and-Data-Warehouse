@@ -90,8 +90,8 @@ order_item_details as (
         on oi.order_item_id = r.order_item_id
 
     {% if is_incremental() %}
-    where oi._loaded_at > (select max(_loaded_at) from {{ this }})
-       or r.refund_loaded_at > (select max(_loaded_at) from {{ this }})
+    where oi._loaded_at > coalesce((select max(_loaded_at) from {{ this }}), timestamp '1900-01-01')
+       or r.refund_loaded_at > coalesce((select max(_loaded_at) from {{ this }}), timestamp '1900-01-01')
     {% endif %}
 
 )
@@ -153,8 +153,8 @@ left join {{ ref('dim_date') }} dd
 -- Time Dimension
 left join {{ ref('dim_time') }} dt
     on dt.time_key = (
-        extract(hour from details.order_created_at) * 100
-        + extract(minute from details.order_created_at)
+        extract(hour from coalesce(details.order_created_at, details.order_item_created_at)) * 100
+        + extract(minute from coalesce(details.order_created_at, details.order_item_created_at))
     )
 
 -- Product Dimension

@@ -81,7 +81,7 @@ def main(source, run_id):
                    rows_in=int(recon.rows_in.sum()), rows_loaded=int(recon.rows_loaded.sum()),
                    rows_rejected=int(recon.rows_rejected.sum()),
                    rows_duplicate_removed=int(recon.rows_duplicate_removed.sum()),
-                   unexplained_diff=int(recon.unexplained_diff.sum()),
+                   unexplained_diff=int(recon.unexplained_diff.abs().sum()),
                    issues_by_rule=issues.groupby(["rule_code", "action"]).size().rename("n").reset_index().to_dict("records"))
 
     manifest_path = src / "injection_manifest.csv"

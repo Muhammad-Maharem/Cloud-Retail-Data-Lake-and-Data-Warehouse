@@ -37,6 +37,6 @@ table gold_dim_traffic
 				    Source = Parquet.Document(File.Contents(CuratedFolder & "dim_traffic.parquet")),
 				    Kept = Table.SelectColumns(Source, {"traffic_key", "utm_source", "utm_campaign", "utm_content", "http_referer"}),
 				    Step0 = Table.TransformColumnTypes(Kept, {{"traffic_key", Int64.Type}, {"utm_source", type text}, {"utm_campaign", type text}, {"utm_content", type text}, {"http_referer", type text}}),
-				    Step1 = Table.AddColumn(Step0, "channel_group", each if [utm_source] = null and [http_referer] = null then "Direct" else if [utm_source] = null then "Organic Search" else if [utm_source] = "socialbook" then "Paid Social" else "Paid Search", type text)
+				    Step1 = Table.AddColumn(Step0, "channel_group", each if ([utm_source] = null or [utm_source] = "" or [utm_source] = "Unknown") and ([http_referer] = null or [http_referer] = "" or [http_referer] = "Unknown") then "Direct" else if ([utm_source] = null or [utm_source] = "" or [utm_source] = "Unknown") then "Organic Search" else if [utm_source] = "socialbook" then "Paid Social" else "Paid Search", type text)
 				in
 				    Step1

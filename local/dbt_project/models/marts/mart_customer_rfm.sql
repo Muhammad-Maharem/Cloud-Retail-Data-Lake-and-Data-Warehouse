@@ -30,7 +30,7 @@ customers as (
         count(*)                                              as orders,
         sum(items)                                            as items,
         sum(net_revenue_usd)                                  as net_revenue_usd,
-        arg_min(primary_product, order_date)                  as first_product
+        arg_min(primary_product, (order_date, order_id))       as first_product
     from orders
     group by 1
 

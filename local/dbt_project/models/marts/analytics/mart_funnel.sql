@@ -33,8 +33,8 @@ sessions as (
         website_session_id,
         cast(created_at as date) as session_date,
         case
-            when utm_source is not null then utm_source
-            when http_referer is not null then 'organic'
+            when nullif(trim(utm_source), '') is not null then trim(utm_source)
+            when nullif(trim(http_referer), '') is not null then 'organic'
             else 'direct'
         end                                                     as traffic_source,
         coalesce(utm_campaign, 'none')                          as utm_campaign,

@@ -44,7 +44,7 @@ TABLES = {
 
 con = duckdb.connect(str(DB_PATH), read_only=True)
 for name, sql in TABLES.items():
-    out = (OUT / f"{name}.parquet").as_posix()
+    out = (OUT / f"{name}.parquet").as_posix().replace("'", "''")
     con.execute(f"COPY ({sql}) TO '{out}' (FORMAT PARQUET, COMPRESSION ZSTD)")
     print(f"{name:28s} {con.execute(f'SELECT COUNT(*) FROM ({sql})').fetchone()[0]:>9,} rows")
 con.close()

@@ -59,6 +59,17 @@ def bad_events(n):
     return [samples[i % len(samples)] for i in range(n)]
 
 
+def _produce_with_retry(producer, topic, key, value, on_delivery, max_retries=20):
+    for attempt in range(max_retries):
+        try:
+            producer.produce(topic, key=key, value=value, on_delivery=on_delivery)
+            return
+        except BufferError:
+            if attempt == max_retries - 1:
+                raise
+            producer.poll(0.5)
+
+
 def main(speed, limit, until, reset, bad, producer=None):
     tl = load_timeline()
     start = 0
@@ -101,10 +112,9 @@ def main(speed, limit, until, reset, bad, producer=None):
             if wait > 0:
                 time.sleep(wait)
         key = value["record_key"] if single_topic() else str(value[KEYS[table]])
-        producer.produce(topic_for(table), key=key, value=json.dumps(value), on_delivery=on_delivery)
+        _produce_with_retry(producer, topic_for(table), key, json.dumps(value), on_delivery)
         if i % 1000 == 0:
             producer.poll(0)
-            STATE.write_text(json.dumps({"next_seq": int(r["_seq"]) + 1, "last_created_at": r["created_at"]}))
         if i and i % 20000 == 0:
             print(f"  {i:,} events sent, store time {r['created_at']}")
 
@@ -112,17 +122,17 @@ def main(speed, limit, until, reset, bad, producer=None):
         key = str(value[KEYS[table]])
         if single_topic():
             value = envelope(table, value)
-        producer.produce(topic_for(table), key=key, value=json.dumps(value), on_delivery=on_delivery)
+        _produce_with_retry(producer, topic_for(table), key, json.dumps(value), on_delivery)
 
-    producer.flush(30)
+    remaining = producer.flush(30) or 0
     if from_kafka is False:  # the in-memory test producer has no delivery reports
         sent["n"] = len(todo) + bad
-    if len(todo):
+    if len(todo) and failed["n"] == 0 and remaining == 0:
         last = todo.iloc[-1]
         STATE.write_text(json.dumps({"next_seq": int(last["_seq"]) + 1, "last_created_at": last["created_at"]}))
     print(f"sent {sent['n']:,} events ({bad} deliberately broken), {failed['n']} failed; "
           f"position now {start + len(todo):,} of {len(tl):,}")
-    return 0 if failed["n"] == 0 else 1
+    return 0 if (failed["n"] == 0 and remaining == 0) else 1
 
 
 if __name__ == "__main__":

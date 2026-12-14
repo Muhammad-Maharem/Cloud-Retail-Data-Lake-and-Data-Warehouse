@@ -17,6 +17,9 @@ def two_proportion_test(x_a, n_a, x_b, n_b):
 
     Returns both rates, the relative lift of B over A, the z-score, the two-sided p-value and
     a 95% confidence interval for the difference (B - A)."""
+    if not n_a or not n_b:
+        return {"rate_a": 0.0, "rate_b": 0.0, "lift": float("nan"), "z": 0.0, "p_value": 1.0,
+                "diff": 0.0, "ci_low": 0.0, "ci_high": 0.0}
     p_a, p_b = x_a / n_a, x_b / n_b
     pooled = (x_a + x_b) / (n_a + n_b)
     se_pooled = math.sqrt(pooled * (1 - pooled) * (1 / n_a + 1 / n_b))
@@ -39,7 +42,8 @@ def _point_forecast(daily, horizon):
     fut = pd.date_range(s.index.max() + pd.Timedelta(days=1), periods=horizon)
     recent = s.iloc[-56:]
     profile = recent.groupby(recent.index.dayofweek).mean()
-    by_weekday = np.array([profile[d.dayofweek] for d in fut])
+    fallback = float(recent.mean()) if len(recent) else 0.0
+    by_weekday = np.array([profile.get(d.dayofweek, fallback) for d in fut])
     year_ago = s.iloc[-56 - 364:-364].sum() if len(s) >= 56 + 364 else 0
     if not year_ago:
         return fut, by_weekday
@@ -61,9 +65,12 @@ def backtest(daily, horizon=30, runs=12, step=14):
             break
         train, test = s.iloc[:cut], s.iloc[cut:cut + horizon]
         _, f = _point_forecast(train, horizon)
-        totals.append(abs(f.sum() - test.sum()) / test.sum())
+        if test.sum() > 0:
+            totals.append(abs(f.sum() - test.sum()) / test.sum())
         ok = (f > 0) & (test.to_numpy() > 0)
         ratios.extend(test.to_numpy()[ok] / f[ok])
+    if not totals:
+        return float("nan"), float("nan"), np.array(ratios)
     return float(np.mean(totals)), float(np.max(totals)), np.array(ratios)
 
 

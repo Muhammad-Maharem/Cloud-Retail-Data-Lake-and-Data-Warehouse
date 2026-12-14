@@ -1,6 +1,13 @@
-# never commit Streamlit passwords
+# never commit Streamlit passwords or environment secrets
 .streamlit/secrets.toml
 local/.streamlit/secrets.toml
+.env
+.env.*
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
 
 # local editor settings and the old Power BI zip copy
 .vscode/

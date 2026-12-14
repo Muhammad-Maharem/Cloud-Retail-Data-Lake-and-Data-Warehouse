@@ -47,14 +47,15 @@ def main():
     original = before[-1][0]
 
     rename(original + " (2026 edition)")
-    snapshot()
-    after = versions(PRODUCT)
-    assert len(after) == len(before) + 1, f"expected a new version, got {after}"
-    assert after[-2] == (original, False), f"old version should be closed with the old name: {after[-2]}"
-    assert after[-1] == (original + " (2026 edition)", True), f"new version should be current: {after[-1]}"
-    assert {p: versions(p) for p in (2, 3, 4)} == others_before, "other products must not change"
-
-    rename(original)  # back to the real name: a third version, current again
+    try:
+        snapshot()
+        after = versions(PRODUCT)
+        assert len(after) == len(before) + 1, f"expected a new version, got {after}"
+        assert after[-2] == (original, False), f"old version should be closed with the old name: {after[-2]}"
+        assert after[-1] == (original + " (2026 edition)", True), f"new version should be current: {after[-1]}"
+        assert {p: versions(p) for p in (2, 3, 4)} == others_before, "other products must not change"
+    finally:
+        rename(original)  # back to the real name: a third version, current again
     snapshot()
     final = versions(PRODUCT)
     assert len(final) == len(before) + 2 and final[-1] == (original, True), final

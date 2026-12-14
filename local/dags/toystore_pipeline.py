@@ -46,24 +46,23 @@ with DAG(
 
     make_dirty_copy = BashOperator(
         task_id="make_dirty_copy",
-        bash_command=(f'cd {PROJECT} && case "{{{{ params.source }}}}" in '
+        bash_command=(f'cd "{PROJECT}" && case "$TOYSTORE_SOURCE" in '
                       'raw_dirty) python scripts/inject_issues.py ;; '
                       'initial) python scripts/split_initial_incremental.py && rm -rf data/landing data/stream_state.json ;; '
                       '*) echo "source=raw, nothing to prepare" ;; esac'),
-        env=ENV,
+        env={**ENV, "TOYSTORE_SOURCE": "{{ params.source }}"},
     )
 
     validate_raw = BashOperator(
         task_id="validate_raw",
-        bash_command=f'cd {PROJECT} && python scripts/validate_raw.py --source {{{{ params.source }}}} --run-id {{{{ run_id | replace(":", "-") | replace("+", "") }}}}',
-        env=ENV,
+        bash_command=f'cd "{PROJECT}" && python scripts/validate_raw.py --source "$TOYSTORE_SOURCE" --run-id "$TOYSTORE_RUN_ID"',
+        env={**ENV, "TOYSTORE_SOURCE": "{{ params.source }}", "TOYSTORE_RUN_ID": '{{ run_id | replace(":", "-") | replace("+", "") }}'},
     )
 
     load_ods = BashOperator(
         task_id="load_ods",
-        bash_command=(f'cd {PROJECT} && python scripts/load_to_ods.py --mode '
-                      '{{ "initial" if params.source == "initial" else "full" }}'),
-        env=ENV,
+        bash_command=f'cd "{PROJECT}" && python scripts/load_to_ods.py --mode "$TOYSTORE_MODE"',
+        env={**ENV, "TOYSTORE_MODE": '{{ "initial" if params.source == "initial" else "full" }}'},
     )
 
     dbt_run_staging = BashOperator(task_id="dbt_run_staging", bash_command=f"{DBT} run --select staging --full-refresh", env=ENV)

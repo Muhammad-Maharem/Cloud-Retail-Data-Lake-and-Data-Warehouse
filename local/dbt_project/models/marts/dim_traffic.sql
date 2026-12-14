@@ -35,6 +35,12 @@ traffic_sources as (
         ) as http_referer
 
     from sessions
+    union
+    select
+        'Unknown' as utm_source,
+        'Unknown' as utm_campaign,
+        'Unknown' as utm_content,
+        'Unknown' as http_referer
 
 )
 
