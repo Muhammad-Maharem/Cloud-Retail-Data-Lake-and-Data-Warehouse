@@ -1,0 +1,29 @@
+{
+    "formatVersion": "202502",
+    "computeEngineSettings": {
+        "allowModernEvaluationEngine": true
+    },
+    "name": "final gold layer",
+    "queryGroups": [],
+    "documentLocale": "en-US",
+    "queriesMetadata": {
+        "DefaultDestination": {
+            "queryId": "a518e614-a787-41d2-b605-a2902f0443ef",
+            "queryName": "DefaultDestination",
+            "isHidden": true,
+            "loadEnabled": false
+        },
+        "gold_fact_order_items": {
+            "queryId": "e8151f2f-30d8-49ca-8192-a010a4cb88bb",
+            "queryName": "gold_fact_order_items",
+            "loadEnabled": false
+        }
+    },
+    "connections": [
+        {
+            "path": "Lakehouse",
+            "kind": "Lakehouse",
+            "connectionId": "{\"ClusterId\":\"d98aa716-2632-471a-af69-e3173f11bfef\",\"DatasourceId\":\"8af46c2d-4dab-4a58-a532-5697f1d88deb\"}"
+        }
+    ]
+}

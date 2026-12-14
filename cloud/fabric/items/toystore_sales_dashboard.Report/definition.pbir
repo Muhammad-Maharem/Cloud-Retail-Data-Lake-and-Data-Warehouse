@@ -1,0 +1,9 @@
+{
+    "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definitionProperties/2.0.0/schema.json",
+    "version": "4.0",
+    "datasetReference": {
+        "byConnection": {
+            "connectionString": "Data Source=powerbi://api.powerbi.com/v1.0/myorg/toy-store-project;initial catalog=toystore_sales_model;integrated security=ClaimsToken;semanticmodelid=efeb4b2b-9f4c-4075-84ea-0f48c88cfac4"
+        }
+    }
+}

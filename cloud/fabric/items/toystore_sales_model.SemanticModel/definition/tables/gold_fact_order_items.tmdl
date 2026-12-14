@@ -1,0 +1,241 @@
+table gold_fact_order_items
+	lineageTag: 27172fe2-eb74-42c7-a976-7cfe1f8fbae2
+	sourceLineageTag: [dbo].[gold_fact_order_items]
+
+	measure 'Total Orders' = DISTINCTCOUNT(gold_fact_order_items[order_id])
+		formatString: #,0
+		lineageTag: 81e4bf52-1cb5-411f-bc08-5255ba892243
+
+	measure 'Items Sold' = SUM(gold_fact_order_items[items_qty])
+		formatString: #,0
+		lineageTag: 630fbc4d-e3cb-4030-bb65-0b9a77f4dc8e
+
+	measure 'Gross Revenue' = SUM(gold_fact_order_items[price_usd])
+		formatString: $#,0
+		lineageTag: 72557a1c-17f2-48bd-8200-3a52509883b1
+
+	measure 'Net Revenue' = SUM(gold_fact_order_items[net_revenue_usd])
+		formatString: $#,0
+		lineageTag: c35a264e-57c0-4222-98dd-5e7990fe1ed7
+
+	measure 'Gross Margin' = SUM(gold_fact_order_items[gross_margin_usd])
+		formatString: $#,0
+		lineageTag: 0fdb77b3-1bee-4d15-aee8-67763fc81c93
+
+	measure 'Refund Amount' = SUM(gold_fact_order_items[refund_amount_usd])
+		formatString: $#,0
+		lineageTag: 2f53b17e-892f-42a2-a882-8c74d95f4200
+
+	measure 'Refund Rate' = DIVIDE([Refund Amount], [Gross Revenue])
+		formatString: 0.0%
+		lineageTag: 98bc2ebb-2e8a-4922-b1cf-89042c6dfa35
+
+	measure 'Avg Order Value' = DIVIDE([Gross Revenue], [Total Orders])
+		formatString: $#,0.00
+		lineageTag: 89650dd7-0fd2-41b2-bd46-e89f9b7d6f74
+
+	measure 'Margin %' = DIVIDE([Gross Margin], [Gross Revenue])
+		formatString: 0.0%
+		lineageTag: f924bd21-65f9-49e4-91bd-7fe93185662e
+
+	column order_item_id
+		dataType: int64
+		formatString: 0
+		lineageTag: b6a96433-8fd6-4f5d-b100-24797463911c
+		sourceLineageTag: order_item_id
+		summarizeBy: sum
+		sourceColumn: order_item_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_id
+		dataType: int64
+		formatString: 0
+		lineageTag: d77ea9dd-dbe1-46ea-ae1d-36dc83877d79
+		sourceLineageTag: order_id
+		summarizeBy: sum
+		sourceColumn: order_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column website_session_id
+		dataType: int64
+		formatString: 0
+		lineageTag: f0d4c2a1-2775-4195-9fa7-ccd94b620c47
+		sourceLineageTag: website_session_id
+		summarizeBy: sum
+		sourceColumn: website_session_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column user_id
+		dataType: int64
+		formatString: 0
+		lineageTag: ef98a6a4-b09f-49ff-ae4a-6b48f3fd0c1e
+		sourceLineageTag: user_id
+		summarizeBy: sum
+		sourceColumn: user_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_date_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 9cd558df-465f-45ab-ac28-df3aadb3b93f
+		sourceLineageTag: order_date_key
+		summarizeBy: sum
+		sourceColumn: order_date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column order_time_key
+		dataType: int64
+		formatString: 0
+		lineageTag: b8282579-8543-4e85-910f-9d557a70384b
+		sourceLineageTag: order_time_key
+		summarizeBy: sum
+		sourceColumn: order_time_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_key
+		dataType: int64
+		formatString: 0
+		lineageTag: c541aee4-d06e-491b-a8e3-8d81120916ae
+		sourceLineageTag: product_key
+		summarizeBy: sum
+		sourceColumn: product_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column traffic_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 37dbf734-432a-47db-bb3a-3121c491cbb1
+		sourceLineageTag: traffic_key
+		summarizeBy: sum
+		sourceColumn: traffic_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column device_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 45d5abe5-e16b-49db-802f-2ecb6070cfd6
+		sourceLineageTag: device_key
+		summarizeBy: sum
+		sourceColumn: device_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column refund_date_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 737687cd-a7c9-4085-8494-5e3571684576
+		sourceLineageTag: refund_date_key
+		summarizeBy: sum
+		sourceColumn: refund_date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_primary_item
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 7ac05a20-547c-46d7-8421-2995af6d3680
+		sourceLineageTag: is_primary_item
+		summarizeBy: none
+		sourceColumn: is_primary_item
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_repeat_session
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: dd66963e-a9d0-49e1-bcfd-0fe7e0aabaea
+		sourceLineageTag: is_repeat_session
+		summarizeBy: none
+		sourceColumn: is_repeat_session
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_refunded
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: a79ee7b1-bf91-4c46-bc79-cf0b083be906
+		sourceLineageTag: is_refunded
+		summarizeBy: none
+		sourceColumn: is_refunded
+
+		annotation SummarizationSetBy = Automatic
+
+	column items_qty
+		dataType: int64
+		formatString: 0
+		lineageTag: 09e3bd4f-aada-40da-84ec-c942690cbd9a
+		sourceLineageTag: items_qty
+		summarizeBy: sum
+		sourceColumn: items_qty
+
+		annotation SummarizationSetBy = Automatic
+
+	column price_usd
+		dataType: double
+		lineageTag: e665808e-af29-40fd-8472-eeb203e1806a
+		sourceLineageTag: price_usd
+		summarizeBy: sum
+		sourceColumn: price_usd
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column cogs_usd
+		dataType: double
+		lineageTag: fcca85e2-2d69-4a07-a91c-f84ad010b151
+		sourceLineageTag: cogs_usd
+		summarizeBy: sum
+		sourceColumn: cogs_usd
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column gross_margin_usd
+		dataType: double
+		lineageTag: b10e4a86-8c26-4f47-86cc-f782b9261b50
+		sourceLineageTag: gross_margin_usd
+		summarizeBy: sum
+		sourceColumn: gross_margin_usd
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column refund_amount_usd
+		dataType: double
+		lineageTag: 4151084e-30ab-4da1-8ef9-d350b476ea0e
+		sourceLineageTag: refund_amount_usd
+		summarizeBy: sum
+		sourceColumn: refund_amount_usd
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column net_revenue_usd
+		dataType: double
+		lineageTag: 2022b30b-4ae9-4233-871a-c3a315b21d96
+		sourceLineageTag: net_revenue_usd
+		summarizeBy: sum
+		sourceColumn: net_revenue_usd
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition gold_fact_order_items = entity
+		mode: directLake
+		source
+			entityName: gold_fact_order_items
+			expressionSource: 'DirectLake - lh_raw'
+

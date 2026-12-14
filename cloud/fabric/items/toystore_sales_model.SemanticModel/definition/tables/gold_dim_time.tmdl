@@ -1,0 +1,58 @@
+table gold_dim_time
+	lineageTag: ebe81b29-4e9c-4048-b902-2a62f2e2a2b6
+	sourceLineageTag: [dbo].[gold_dim_time]
+
+	column time_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 5b4c3704-0405-4390-85af-e00d120bc0f9
+		sourceLineageTag: time_key
+		summarizeBy: sum
+		sourceColumn: time_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column hour_24
+		dataType: int64
+		formatString: 0
+		lineageTag: b8e55b73-5580-4f55-99bd-f428b34984e1
+		sourceLineageTag: hour_24
+		summarizeBy: sum
+		sourceColumn: hour_24
+
+		annotation SummarizationSetBy = Automatic
+
+	column minute
+		dataType: int64
+		formatString: 0
+		lineageTag: 179d96a8-1793-4360-92cd-1a02731260dd
+		sourceLineageTag: minute
+		summarizeBy: sum
+		sourceColumn: minute
+
+		annotation SummarizationSetBy = Automatic
+
+	column time_label
+		dataType: string
+		lineageTag: 400c057a-9795-4e96-9292-2aacfa517cf5
+		sourceLineageTag: time_label
+		summarizeBy: none
+		sourceColumn: time_label
+
+		annotation SummarizationSetBy = Automatic
+
+	column day_part
+		dataType: string
+		lineageTag: e650c8ea-ba69-4652-90e1-eeea31b1e346
+		sourceLineageTag: day_part
+		summarizeBy: none
+		sourceColumn: day_part
+
+		annotation SummarizationSetBy = Automatic
+
+	partition gold_dim_time = entity
+		mode: directLake
+		source
+			entityName: gold_dim_time
+			expressionSource: 'DirectLake - lh_raw'
+

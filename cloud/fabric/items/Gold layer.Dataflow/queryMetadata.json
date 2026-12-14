@@ -1,0 +1,49 @@
+{
+    "formatVersion": "202502",
+    "computeEngineSettings": {
+        "allowModernEvaluationEngine": true
+    },
+    "name": "Gold layer",
+    "queryGroups": [],
+    "documentLocale": "en-US",
+    "queriesMetadata": {
+        "DefaultDestination": {
+            "queryId": "fa96f445-f85b-425a-973b-9a557bc04a85",
+            "queryName": "DefaultDestination",
+            "isHidden": true,
+            "loadEnabled": false
+        },
+        "gold_dim_date": {
+            "queryId": "f5670396-deac-4fd0-b15a-c021a8f0b6cc",
+            "queryName": "gold_dim_date",
+            "loadEnabled": false
+        },
+        "gold_dim_device": {
+            "queryId": "5e6a9251-2b5d-4932-ac5a-6e1c6d9c3e73",
+            "queryName": "gold_dim_device",
+            "loadEnabled": false
+        },
+        "gold_dim_product": {
+            "queryId": "ae9fd45f-6062-489c-9e03-b9dee5195664",
+            "queryName": "gold_dim_product",
+            "loadEnabled": false
+        },
+        "gold_dim_time": {
+            "queryId": "706523cc-ce46-4fa9-9b26-1c68df0bae8b",
+            "queryName": "gold_dim_time",
+            "loadEnabled": false
+        },
+        "gold_dim_traffic": {
+            "queryId": "75a03663-2ca6-4790-bfb3-9243bcddbcbd",
+            "queryName": "gold_dim_traffic",
+            "loadEnabled": false
+        }
+    },
+    "connections": [
+        {
+            "path": "Lakehouse",
+            "kind": "Lakehouse",
+            "connectionId": "{\"ClusterId\":\"d98aa716-2632-471a-af69-e3173f11bfef\",\"DatasourceId\":\"8af46c2d-4dab-4a58-a532-5697f1d88deb\"}"
+        }
+    ]
+}

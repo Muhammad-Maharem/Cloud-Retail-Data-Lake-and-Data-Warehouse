@@ -1,0 +1,20 @@
+relationship Relationship
+	fromColumn: gold_fact_order_items.order_date_key
+	toColumn: gold_dim_date.date_key
+
+relationship 'Relationship 1'
+	fromColumn: gold_fact_order_items.order_time_key
+	toColumn: gold_dim_time.time_key
+
+relationship 'Relationship 2'
+	fromColumn: gold_fact_order_items.product_key
+	toColumn: gold_dim_product.product_key
+
+relationship 'Relationship 3'
+	fromColumn: gold_fact_order_items.traffic_key
+	toColumn: gold_dim_traffic.traffic_key
+
+relationship 'Relationship 4'
+	fromColumn: gold_fact_order_items.device_key
+	toColumn: gold_dim_device.device_key
+

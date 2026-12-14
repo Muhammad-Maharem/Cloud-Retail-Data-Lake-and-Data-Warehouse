@@ -1,0 +1,22 @@
+{
+    "queryset": {
+        "version": "1.0.0",
+        "dataSources": [
+            {
+                "id": "17a8630b-c910-4a7c-a8b8-35e4ca609781",
+                "clusterUri": "https://trd-yd3b62g5zpaacu3hqf.z7.kusto.fabric.microsoft.com",
+                "type": "Fabric",
+                "databaseItemId": "d7b0ef7b-f3e2-4135-a784-88ce11fdcd7c"
+            }
+        ],
+        "tabs": [
+            {
+                "id": "251cc807-60a4-40f8-8c5d-ca268b4ea159",
+                "content": ".set-or-append stream_events <| external_table('stream_events_lake')",
+                "title": "Tab",
+                "dataSourceId": "17a8630b-c910-4a7c-a8b8-35e4ca609781"
+            }
+        ],
+        "querysetType": "Embedded"
+    }
+}

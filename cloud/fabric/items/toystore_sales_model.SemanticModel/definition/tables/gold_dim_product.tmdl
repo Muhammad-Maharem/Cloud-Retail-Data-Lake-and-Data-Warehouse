@@ -1,0 +1,39 @@
+table gold_dim_product
+	lineageTag: 6aff0c6f-7ddd-4cbe-b610-1bf073dd7825
+	sourceLineageTag: [dbo].[gold_dim_product]
+
+	column product_key
+		dataType: int64
+		formatString: 0
+		lineageTag: 3f6b64af-c960-4ef0-b13e-99dc5979391f
+		sourceLineageTag: product_key
+		summarizeBy: sum
+		sourceColumn: product_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column product_name
+		dataType: string
+		lineageTag: b4dfda4c-d742-4d0f-8ab5-d2612fcf6d6f
+		sourceLineageTag: product_name
+		summarizeBy: none
+		sourceColumn: product_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column launch_date
+		dataType: dateTime
+		formatString: General Date
+		lineageTag: 290584b5-8be1-4b2a-9da8-a3cab648bba1
+		sourceLineageTag: launch_date
+		summarizeBy: none
+		sourceColumn: launch_date
+
+		annotation SummarizationSetBy = Automatic
+
+	partition gold_dim_product = entity
+		mode: directLake
+		source
+			entityName: gold_dim_product
+			expressionSource: 'DirectLake - lh_raw'
+

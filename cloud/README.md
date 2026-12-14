@@ -257,3 +257,8 @@ The same Eventstream now has a second destination: the Eventhouse `eh_toystore` 
 - **Real-Time dashboard `rtd_toystore_live`.** Nine KQL tiles, refreshed every 30 seconds: events received (22,659), orders (455), revenue ($27,863.94), broken events caught (3, the three planted ones), events ingested in the last 10 minutes, events by table, orders per hour, revenue by product and the latest 25 events. The queries are in [`realtime/rtd_toystore_live.kql`](realtime/rtd_toystore_live.kql).
 - **To see it move:** resume `adelcap`, open `rtd_toystore_live`, run the producer (`local/.local/6_send_to_eventstream.cmd` on the team laptop) and watch the counts rise. Pause the capacity afterwards.
 
+## 12. The workspace in Git (`cloud/fabric`)
+
+The definitions of every item in this workspace are exported to [`fabric/items`](fabric/items) with
+the Fabric CLI and checked by CI on every pull request. Fabric's built-in Git integration is closed
+on the DEPI tenant, so [`fabric/README.md`](fabric/README.md) explains why and how to refresh the export.

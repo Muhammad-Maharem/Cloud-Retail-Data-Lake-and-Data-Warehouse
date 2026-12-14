@@ -1,0 +1,266 @@
+{
+    "schema_version": "52",
+    "title": "rtd_toystore_live",
+    "autoRefresh": {
+        "enabled": true,
+        "defaultInterval": "30s",
+        "minInterval": "30s"
+    },
+    "baseQueries": [],
+    "tiles": [
+        {
+            "id": "a4fb15c3-368a-4f83-be79-4fcfcf1540af",
+            "title": "Events received",
+            "visualType": "card",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 0,
+                "y": 0,
+                "width": 4,
+                "height": 4
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "947dcdb4-a9e7-43d1-b9bb-778a10505b20"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "4c342aee-6d5a-4933-88aa-fafa024fecf2",
+            "title": "Orders",
+            "visualType": "card",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 4,
+                "y": 0,
+                "width": 4,
+                "height": 4
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "14fb7098-a425-4442-8949-50d4ce045f66"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "51f4499c-30dc-47a1-a278-50d5fe85e9c8",
+            "title": "Revenue (USD)",
+            "visualType": "card",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 8,
+                "y": 0,
+                "width": 4,
+                "height": 4
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "954ca94b-3367-462a-b180-aaeac4dd471e"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "1aa1f4d5-8f28-4348-9fef-4101cbb87a5e",
+            "title": "Broken events caught",
+            "visualType": "card",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 12,
+                "y": 0,
+                "width": 4,
+                "height": 4
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "7004b838-9e92-4560-8f1b-4ba59358379c"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "fd580e44-0747-486b-8170-dc39a429d71b",
+            "title": "Events ingested (last 10 min)",
+            "visualType": "card",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 16,
+                "y": 0,
+                "width": 4,
+                "height": 4
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "ce746a7a-e417-4d82-8f18-08e399e31c29"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "dee0632c-749a-4c6b-ad8b-a47110d4392a",
+            "title": "Events by table",
+            "visualType": "column",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 0,
+                "y": 4,
+                "width": 8,
+                "height": 7
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "2a57068e-6837-4d5e-b6fc-dc1018ec3e5a"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "afa73a12-6523-413b-aabe-9d09bf9ff92e",
+            "title": "Orders per hour (store time)",
+            "visualType": "timechart",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 8,
+                "y": 4,
+                "width": 12,
+                "height": 7
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "e4883759-6ff8-4369-bef8-cee7b1887dbd"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "8e077f13-bb51-44b9-91ed-e693e3f4194e",
+            "title": "Revenue by product",
+            "visualType": "bar",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 0,
+                "y": 11,
+                "width": 8,
+                "height": 7
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "6911c441-6f46-458d-9a2e-95e8ddeb8a7e"
+            },
+            "visualOptions": {}
+        },
+        {
+            "id": "9298296d-6e4a-49e1-8635-80acce93f6f4",
+            "title": "Latest events",
+            "visualType": "table",
+            "pageId": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "layout": {
+                "x": 8,
+                "y": 11,
+                "width": 12,
+                "height": 7
+            },
+            "queryRef": {
+                "kind": "query",
+                "queryId": "493ea00a-40d9-4357-83e3-e78bc95a4469"
+            },
+            "visualOptions": {}
+        }
+    ],
+    "parameters": [],
+    "dataSources": [
+        {
+            "id": "d1d7324f-93e7-4d02-8084-eff678d80ce9",
+            "name": "eh_toystore",
+            "clusterUri": "https://trd-yd3b62g5zpaacu3hqf.z7.kusto.fabric.microsoft.com",
+            "database": "d7b0ef7b-f3e2-4135-a784-88ce11fdcd7c",
+            "kind": "kusto-trident",
+            "scopeId": "kusto-trident",
+            "workspace": "006f8c2a-7db8-40c8-a085-073b4ba8f311"
+        }
+    ],
+    "pages": [
+        {
+            "id": "23eb9a89-8f14-4efd-afc8-0df37c3da997",
+            "name": "Live store"
+        }
+    ],
+    "queries": [
+        {
+            "id": "947dcdb4-a9e7-43d1-b9bb-778a10505b20",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | count",
+            "usedVariables": []
+        },
+        {
+            "id": "14fb7098-a425-4442-8949-50d4ce045f66",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | where tbl=='orders' | count",
+            "usedVariables": []
+        },
+        {
+            "id": "954ca94b-3367-462a-b180-aaeac4dd471e",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | where tbl=='orders' | extend p=todouble(parse_json(payload).price_usd) | where p>0 | summarize Revenue=round(sum(p),2)",
+            "usedVariables": []
+        },
+        {
+            "id": "7004b838-9e92-4560-8f1b-4ba59358379c",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | extend j=parse_json(payload) | where isnull(event_time) or todouble(j.price_usd)<0 or (tbl=='order_item_refunds' and tostring(j.order_item_id)=='8888888') | count",
+            "usedVariables": []
+        },
+        {
+            "id": "ce746a7a-e417-4d82-8f18-08e399e31c29",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "stream_events | where ingestion_time() > ago(10m) | count",
+            "usedVariables": []
+        },
+        {
+            "id": "2a57068e-6837-4d5e-b6fc-dc1018ec3e5a",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | summarize Events=count() by tbl | order by Events desc",
+            "usedVariables": []
+        },
+        {
+            "id": "e4883759-6ff8-4369-bef8-cee7b1887dbd",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | where tbl=='orders' and isnotnull(event_time) | summarize Orders=count() by bin(event_time,1h) | order by event_time asc",
+            "usedVariables": []
+        },
+        {
+            "id": "6911c441-6f46-458d-9a2e-95e8ddeb8a7e",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | where tbl=='order_items' | extend j=parse_json(payload) | extend Product=strcat('Product ', tostring(j.product_id)), Price=todouble(j.price_usd) | where Price>0 | summarize Revenue=round(sum(Price),2) by Product | order by Revenue desc",
+            "usedVariables": []
+        },
+        {
+            "id": "493ea00a-40d9-4357-83e3-e78bc95a4469",
+            "dataSource": {
+                "kind": "inline",
+                "dataSourceId": "d1d7324f-93e7-4d02-8084-eff678d80ce9"
+            },
+            "text": "let ev = stream_events\n| summarize arg_max(EventEnqueuedUtcTime, *) by tbl=tostring(['table']), record_key, payload\n| extend event_time=todatetime(event_time);\nev | top 25 by EventEnqueuedUtcTime desc | project EventEnqueuedUtcTime, event_time, tbl, record_key, payload",
+            "usedVariables": []
+        }
+    ]
+}
