@@ -10,12 +10,11 @@ SELECT
     COUNT(o.order_id)                                                             AS orders,
     CAST(100.0 * COUNT(o.order_id) / COUNT(*) AS DECIMAL(5, 2))                   AS conversion_pct,
     CAST(SUM(o.price_usd) / NULLIF(COUNT(o.order_id), 0) AS DECIMAL(10, 2))       AS revenue_per_order,
-    CAST(SUM(o.price_usd) / COUNT(*) AS DECIMAL(10, 2))                           AS revenue_per_session,
-    CAST(SUM(o.price_usd) AS DECIMAL(12, 2))                                      AS revenue_usd
+    CAST(COALESCE(SUM(o.price_usd), 0) / COUNT(*) AS DECIMAL(10, 2))              AS revenue_per_session,
+    CAST(COALESCE(SUM(o.price_usd), 0) AS DECIMAL(12, 2))                         AS revenue_usd
 FROM dbo.website_sessions s
 LEFT JOIN dbo.orders o ON o.website_session_id = s.website_session_id
 GROUP BY CONCAT(YEAR(s.created_at), '-Q', DATEPART(QUARTER, s.created_at));
-GO
 
 -- Q3: channel performance (same channel rule as the silver layer)
 CREATE OR ALTER VIEW dbo.vw_channel_performance AS
@@ -31,12 +30,11 @@ SELECT c.channel_group,
        COUNT(*)                                                     AS sessions,
        COUNT(o.order_id)                                            AS orders,
        CAST(100.0 * COUNT(o.order_id) / COUNT(*) AS DECIMAL(5, 2))  AS conversion_pct,
-       CAST(SUM(o.price_usd) AS DECIMAL(12, 2))                     AS revenue_usd,
-       CAST(SUM(o.price_usd) / COUNT(*) AS DECIMAL(10, 2))          AS revenue_per_session
+       CAST(COALESCE(SUM(o.price_usd), 0) AS DECIMAL(12, 2))        AS revenue_usd,
+       CAST(COALESCE(SUM(o.price_usd), 0) / COUNT(*) AS DECIMAL(10, 2)) AS revenue_per_session
 FROM c
 LEFT JOIN dbo.orders o ON o.website_session_id = c.website_session_id
 GROUP BY c.channel_group;
-GO
 
 -- Q3 detail: campaign performance
 CREATE OR ALTER VIEW dbo.vw_campaign_performance AS
@@ -45,11 +43,10 @@ SELECT COALESCE(s.utm_source, '(none)')   AS utm_source,
        COUNT(*)                                                     AS sessions,
        COUNT(o.order_id)                                            AS orders,
        CAST(100.0 * COUNT(o.order_id) / COUNT(*) AS DECIMAL(5, 2))  AS conversion_pct,
-       CAST(SUM(o.price_usd) AS DECIMAL(12, 2))                     AS revenue_usd
+       CAST(COALESCE(SUM(o.price_usd), 0) AS DECIMAL(12, 2))        AS revenue_usd
 FROM dbo.website_sessions s
 LEFT JOIN dbo.orders o ON o.website_session_id = s.website_session_id
 GROUP BY COALESCE(s.utm_source, '(none)'), COALESCE(s.utm_campaign, '(none)');
-GO
 
 -- Sales by product and month, from the star schema (FR-13)
 CREATE OR ALTER VIEW dbo.vw_sales_by_product_month AS
@@ -63,4 +60,3 @@ FROM dbo.fact_order_items f
 JOIN dbo.dim_product p ON f.product_key = p.product_key
 JOIN dbo.dim_date d    ON f.order_date_key = d.date_key
 GROUP BY p.product_name, d.year_month;
-GO

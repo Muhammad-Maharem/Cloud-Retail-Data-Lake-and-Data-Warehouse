@@ -9,16 +9,17 @@ let ev = stream_events
 ev | count
 
 // Orders (card)
-ev | where tbl == 'orders' | count
+ev | where tbl == 'orders' and isnotnull(event_time) and todouble(parse_json(payload).price_usd) > 0 | count
 
 // Revenue (USD) (card)
 ev | where tbl == 'orders' | extend p = todouble(parse_json(payload).price_usd) | where p > 0
 | summarize Revenue = round(sum(p), 2)
 
 // Broken events caught (card): bad date, negative price, refund for an item that does not exist
-ev | extend j = parse_json(payload)
-| where isnull(event_time) or todouble(j.price_usd) < 0 or (tbl == 'order_item_refunds' and tostring(j.order_item_id) == '8888888')
-| count
+let valid_items = ev | where tbl == 'order_items' | extend j = parse_json(payload) | project item_id = tostring(j.order_item_id);
+let bad_basic = ev | extend j = parse_json(payload) | where isnull(event_time) or todouble(j.price_usd) < 0;
+let orphan_refunds = ev | where tbl == 'order_item_refunds' | extend item_id = tostring(parse_json(payload).order_item_id) | join kind=leftanti valid_items on item_id;
+union bad_basic, orphan_refunds | summarize count()
 
 // Events ingested in the last 10 minutes (card, shows the stream is live)
 stream_events | where ingestion_time() > ago(10m) | count

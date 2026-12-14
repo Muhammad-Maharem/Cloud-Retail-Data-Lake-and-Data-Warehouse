@@ -11,5 +11,5 @@
 
 // 3. Check: events per table
 stream_events
-| summarize events = count() by table
+| summarize events = count() by ['table']
 | order by events desc

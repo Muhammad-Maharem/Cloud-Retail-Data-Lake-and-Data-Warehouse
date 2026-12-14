@@ -12,13 +12,18 @@ zone = lambda c, p="": f"abfss://{c}@{acct}.dfs.core.windows.net/toystore/{p}"
 tok = notebookutils.credentials.getToken("storage")
 for c in ["raw", "processed", "curated"]:
     r = requests.put(f"https://{acct}.blob.core.windows.net/{c}?restype=container",
-                     headers={"Authorization": f"Bearer {tok}", "x-ms-version": "2023-11-03"})
-    print(c, r.status_code, "created" if r.status_code == 201 else ("already there" if r.status_code == 409 else r.text[:200]))
+                     headers={"Authorization": f"Bearer {tok}", "x-ms-version": "2023-11-03"},
+                     timeout=30)
+    if r.status_code not in (201, 409):
+        raise RuntimeError(f"Failed to create container {c}: HTTP {r.status_code} {r.text[:200]}")
+    print(c, r.status_code, "created" if r.status_code == 201 else "already there")
 
 # raw zone: source CSVs as they arrived
 csvs = [f for f in notebookutils.fs.ls("Files/raw") if f.name.endswith(".csv")]
 if not csvs:
     csvs = [g for d in notebookutils.fs.ls("Files/raw") if d.isDir for g in notebookutils.fs.ls(d.path) if g.name.endswith(".csv")]
+if not csvs:
+    raise RuntimeError("No CSV files found under Files/raw")
 for f in csvs:
     notebookutils.fs.cp(f.path, zone("raw", f.name))
     print("raw       <-", f.name)
