@@ -72,7 +72,7 @@ def check_health(db_path):
     import duckdb
     con = duckdb.connect(db_path, read_only=True)
     try:
-        diff = con.execute("SELECT COALESCE(SUM(unexplained_diff), 0) FROM dq.reconciliation").fetchone()[0]
+        diff = con.execute("SELECT COALESCE(SUM(ABS(unexplained_diff)), 0) FROM dq.reconciliation").fetchone()[0]
         orphans = con.execute("""SELECT COUNT(*) FROM main_dwh.fact_order_items
                                  WHERE order_date_key IS NULL OR order_time_key IS NULL OR product_key IS NULL
                                     OR device_key IS NULL OR traffic_key IS NULL""").fetchone()[0]
@@ -110,7 +110,12 @@ def revenue_anomaly(series, window=7, threshold=3.0):
     base = [v for _, v in series[-2 - window:-2]]
     mean = sum(base) / len(base)
     std = (sum((v - mean) ** 2 for v in base) / len(base)) ** 0.5
-    z = (value - mean) / std if std else 0.0
+    if std:
+        z = (value - mean) / std
+    elif value == mean:
+        z = 0.0
+    else:
+        z = 999.0 if value > mean else -999.0
     return {"day": str(day), "revenue": round(value, 2), "baseline": round(mean, 2),
             "z": round(z, 2), "anomaly": abs(z) > threshold}
 

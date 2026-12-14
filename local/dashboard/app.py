@@ -25,7 +25,7 @@ import hmac
 import json
 import os
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -435,7 +435,8 @@ def _q(sql, live):
                 break
             finally:
                 con.close()
-    return connection().sql(sql).df()
+    with connection().cursor() as cur:
+        return cur.sql(sql).df()
 
 
 def q(sql):
@@ -449,7 +450,7 @@ CHANNEL = """CASE WHEN s.website_session_id IS NULL THEN 'Unknown'
                   ELSE 'Paid Search' END"""
 SOURCE = """CASE WHEN s.website_session_id IS NULL THEN 'unknown'
                  WHEN s.utm_source IS NOT NULL THEN s.utm_source
-                 WHEN s.http_referer IS NOT NULL THEN regexp_extract(s.http_referer, 'www\\.([a-z]+)\\.', 1)
+                 WHEN s.http_referer IS NOT NULL THEN COALESCE(NULLIF(regexp_extract(s.http_referer, 'www\\.([a-z]+)\\.', 1), ''), NULLIF(regexp_extract(s.http_referer, '://([^/]+)', 1), ''), 'referral')
                  ELSE 'direct' END"""
 
 
@@ -471,6 +472,7 @@ def items(live):
     df["hour"] = (df["order_time_key"].fillna(0) // 100).astype(int)
     df["weekday"] = pd.to_datetime(df["date_day"]).dt.dayofweek
     df["year"] = pd.to_datetime(df["date_day"]).dt.year
+    df["order_size"] = df.groupby("order_id")["order_id"].transform("size")
     return df
 
 
@@ -678,8 +680,11 @@ def report_html():
         return (f.groupby(col).agg(items=("net", "size"), orders=("order_id", "nunique"),
                                    net_revenue=("net", "sum"), refunds=("refund", "sum"))
                 .sort_values("net_revenue", ascending=False).round(2).reset_index())
-    mm = M[["month", "orders", "items", "net", "refund", "margin"]].copy()
-    mm["month"] = pd.to_datetime(mm["month"]).dt.strftime("%Y-%m")
+    if M.empty:
+        mm = pd.DataFrame(columns=["month", "orders", "items", "net", "refund", "margin"])
+    else:
+        mm = M[["month", "orders", "items", "net", "refund", "margin"]].copy()
+        mm["month"] = pd.to_datetime(mm["month"]).dt.strftime("%Y-%m")
     boxes = "".join(f'<div class="c"><span>{a}</span><b>{b}</b></div>' for a, b in [
         ("Net revenue", money(K["net"])), ("Orders", f"{K['orders']:,}"), ("Items sold", f"{K['items']:,}"),
         ("Average order value", f"${K['aov']:,.2f}"), ("Gross margin", money(K["margin"])),
@@ -716,12 +721,13 @@ runs = int(q("SELECT COUNT(DISTINCT run_id) n FROM ops.load_log")["n"].iloc[0])
 pills = ""
 if len(last):
     r = last.iloc[0]
-    ago = datetime.now() - pd.Timestamp(r.logged_at).to_pydatetime()
+    ago = max(datetime.now(timezone.utc).replace(tzinfo=None) - pd.Timestamp(r.logged_at).to_pydatetime(), timedelta(0))
     ago_txt = (f"{int(ago.total_seconds() // 60)} min ago" if ago < timedelta(hours=1)
                else f"{int(ago.total_seconds() // 3600)} h ago" if ago < timedelta(days=2) else f"{ago.days} days ago")
+    wm_txt = f" · watermark {pd.Timestamp(r.watermark):%d %b %Y}" if pd.notna(r.watermark) else ""
     pills = (f'<span class="pill"><span class="live"></span><b>{"Live" if LIVE else "Snapshot"}</b> · {source_txt}</span>'
              f'<span class="pill">Last load <b>{r.load_type}</b> · {int(r.rows_loaded):,} rows · {ago_txt}</span>'
-             f'<span class="pill"><b>{runs}</b> run(s) · watermark {pd.Timestamp(r.watermark):%d %b %Y}</span>'
+             f'<span class="pill"><b>{runs}</b> run(s){wm_txt}</span>'
              f'<span class="pill">Airflow → Kafka → dbt → DuckDB</span>')
 
 h1, h2 = st.columns([2.3, 1])
@@ -732,11 +738,12 @@ with h1:
     <p class="s">Sales, the paths people take to a purchase, and the health of the pipeline that feeds them,
     from a star schema built by dbt on DuckDB.</p><div class="pills">{pills}</div></div>""", unsafe_allow_html=True)
 with h2:
-    st.download_button("⬇  Download report (HTML)", report_html(), file_name=f"toystore_report_{d_from}_{d_to}.html",
-                       mime="text/html", width="stretch", type="primary")
+    st.download_button("⬇  Download report (HTML)", report_html() if not f.empty else "",
+                       file_name=f"toystore_report_{d_from}_{d_to}.html",
+                       mime="text/html", width="stretch", type="primary", disabled=f.empty)
     st.download_button("⬇  Filtered order items (CSV)",
-                       f.drop(columns=["order_time_key", "weekday", "year"]).to_csv(index=False),
-                       file_name="order_items_filtered.csv", mime="text/csv", width="stretch")
+                       f.drop(columns=["order_time_key", "weekday", "year", "order_size"], errors="ignore").to_csv(index=False) if not f.empty else "",
+                       file_name="order_items_filtered.csv", mime="text/csv", width="stretch", disabled=f.empty)
     links_row(short=True)
 
 st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
@@ -783,7 +790,11 @@ with T_OVER:
         ins.append(("🏆", "Best month", f"<b>{pd.Timestamp(best.month):%B %Y}</b> brought {money(best.net)} from "
                                          f"{int(best.orders):,} orders."))
     pr = f.groupby("product").net.sum().sort_values(ascending=False)
-    ins.append(("🧸", "Top product", f"<b>{pr.index[0]}</b> makes {pr.iloc[0] / pr.sum():.0%} of net revenue."))
+    pr_sum = pr.sum()
+    if pr_sum > 0:
+        ins.append(("🧸", "Top product", f"<b>{pr.index[0]}</b> makes {pr.iloc[0] / pr_sum:.0%} of net revenue."))
+    else:
+        ins.append(("🧸", "Top product", f"<b>{pr.index[0]}</b> leads filtered items (net revenue is $0 after refunds)."))
     chv = s.groupby("channel").agg(se=("sessions", "sum"), o=("orders", "sum"))
     if len(chv) and chv.se.sum():
         chv["cv"] = chv.o / chv.se
@@ -863,9 +874,12 @@ with T_OVER:
     with b:
         section("Mix", "Where the money comes from", "Inner ring: channel. Outer ring: product. Click to zoom.")
         sb = f.groupby(["channel", "product"]).net.sum().reset_index()
-        fig = px.sunburst(sb, path=["channel", "product"], values="net", color="channel", color_discrete_sequence=SERIES)
-        fig.update_traces(hovertemplate="%{label}<br>$%{value:,.0f}<extra></extra>", insidetextorientation="radial")
-        chart(style(fig, 400))
+        if sb.net.sum() <= 0:
+            st.info("No positive net revenue in the current filters.")
+        else:
+            fig = px.sunburst(sb, path=["channel", "product"], values="net", color="channel", color_discrete_sequence=SERIES)
+            fig.update_traces(hovertemplate="%{label}<br>$%{value:,.0f}<extra></extra>", insidetextorientation="radial")
+            chart(style(fig, 400))
 
 # ======================= Products =======================
 with T_PROD:
@@ -873,9 +887,9 @@ with T_PROD:
     pt = f.assign(refunded=f.status.eq("Refunded")).groupby("product").agg(
         items=("net", "size"), orders=("order_id", "nunique"), net=("net", "sum"), gross=("gross", "sum"),
         margin=("margin", "sum"), refunded=("refunded", "sum"), first_sale=("date_day", "min")).reset_index()
-    pt["share"] = pt.net / pt.net.sum()
+    pt["share"] = (pt.net / pt.net.sum()).fillna(0.0) if pt.net.sum() > 0 else 0.0
     pt["refund_rate"] = pt.refunded / pt["items"]
-    pt["margin_pct"] = pt.margin / pt.gross
+    pt["margin_pct"] = np.where(pt.gross > 0, pt.margin / pt.gross, 0.0)
     pt = pt.sort_values("net", ascending=False)
     st.dataframe(pt[["product", "first_sale", "orders", "items", "net", "share", "margin_pct", "refund_rate"]],
                  hide_index=True, width="stretch",
@@ -894,9 +908,12 @@ with T_PROD:
     with a:
         mix = f.assign(month=pd.to_datetime(f.date_day).dt.to_period("M").dt.to_timestamp()) \
                .groupby(["month", "product"]).net.sum().reset_index()
-        fig = px.area(mix, x="month", y="net", color="product", groupnorm="percent", color_discrete_sequence=SERIES)
-        fig.update_layout(yaxis_title="Share of net revenue", xaxis_title="", yaxis_ticksuffix="%")
-        chart(style(fig, 380, "Product mix over time"))
+        if mix.net.sum() <= 0:
+            st.info("No positive net revenue to plot product mix.")
+        else:
+            fig = px.area(mix, x="month", y="net", color="product", groupnorm="percent", color_discrete_sequence=SERIES)
+            fig.update_layout(yaxis_title="Share of net revenue", xaxis_title="", yaxis_ticksuffix="%")
+            chart(style(fig, 380, "Product mix over time"))
     with b:
         fig = px.bar(pt.sort_values("refund_rate"), x="refund_rate", y="product", orientation="h",
                      text_auto=".1%", color_discrete_sequence=[CORAL])
@@ -904,8 +921,8 @@ with T_PROD:
         chart(style(fig, 380, "Refund rate by product"))
 
     section("Bundles", "Products bought together", "Orders with two items: which product was paired with which.")
-    sizes = f.groupby("order_id").order_id.transform("size")
-    multi = f[sizes == 2]
+    filtered_sizes = f.groupby("order_id").order_id.transform("size")
+    multi = f[(f["order_size"] == 2) & (filtered_sizes == 2)]
     if multi.empty:
         st.info("No two-item orders in the current filters.")
     else:
@@ -924,64 +941,69 @@ with T_PROD:
             topp = pc.sort_values("orders", ascending=False).iloc[0]
             st.metric("Most common pair", f"{int(topp.orders):,} orders", f"{topp.a} + {topp.b}", delta_color="off")
             aov_multi = multi.groupby("order_id").gross.sum().mean()
-            aov_single = f[sizes == 1].groupby("order_id").gross.sum().mean()
-            st.metric("Order value with two items", f"${aov_multi:,.2f}", f"one item: ${aov_single:,.2f}",
+            single = f[f["order_size"] == 1]
+            aov_single = single.groupby("order_id").gross.sum().mean() if not single.empty else float("nan")
+            single_txt = f"one item: ${aov_single:,.2f}" if pd.notna(aov_single) else "one item: n/a"
+            st.metric("Order value with two items", f"${aov_multi:,.2f}", single_txt,
                       delta_color="off")
 
 # ======================= Channels =======================
 with T_CHAN:
     section("Channels", "From visit to order", "Sessions follow the date and channel filters only, since a session "
             "has no product or device in this data.")
-    sc = s.groupby("channel").agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
-                                  revenue=("revenue", "sum")).reset_index()
-    a, b = st.columns([1, 1.3])
-    with a:
-        tot = sc.sum(numeric_only=True)
-        o_in = f.order_id.nunique()
-        o_ref = f.loc[f.status == "Refunded", "order_id"].nunique()
-        fig = go.Figure(go.Funnel(
-            y=["Sessions", "Orders", "Orders with no refund"], x=[tot.sessions, tot.orders, max(tot.orders - o_ref, 0)],
-            textinfo="value+percent initial", marker=dict(color=[SKY, TEAL, AMBER]),
-            connector=dict(line=dict(color=T["line"]))))
-        chart(style(fig, 380, "Funnel"))
-        st.caption(f"Orders in the funnel count every product and device; {o_in:,} of them match all your filters.")
-    with b:
-        sc["conversion"] = sc.orders / sc.sessions
-        sc["rev_per_session"] = sc.revenue / sc.sessions
-        fig = px.scatter(sc, x="conversion", y="rev_per_session", size="sessions", color="channel", text="channel",
-                         size_max=64, color_discrete_sequence=SERIES,
-                         hover_data={"sessions": ":,", "orders": ":,", "revenue": ":$,.0f"})
-        fig.update_traces(textposition="top center")
-        fig.update_layout(xaxis_tickformat=".1%", yaxis_tickprefix="$", xaxis_title="Conversion (orders / sessions)",
-                          yaxis_title="Revenue per session", showlegend=False)
-        chart(style(fig, 380, "Channels: size, conversion and value per visit"))
+    if s.empty:
+        st.info("No sessions match the current filters.")
+    else:
+        sc = s.groupby("channel").agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
+                                      revenue=("revenue", "sum")).reset_index()
+        a, b = st.columns([1, 1.3])
+        with a:
+            tot = sc.sum(numeric_only=True)
+            o_in = f.order_id.nunique()
+            o_ref = f.loc[f.status == "Refunded", "order_id"].nunique()
+            fig = go.Figure(go.Funnel(
+                y=["Sessions", "Orders", "Orders with no refund"], x=[tot.sessions, tot.orders, max(tot.orders - o_ref, 0)],
+                textinfo="value+percent initial", marker=dict(color=[SKY, TEAL, AMBER]),
+                connector=dict(line=dict(color=T["line"]))))
+            chart(style(fig, 380, "Funnel"))
+            st.caption(f"Orders in the funnel count every product and device; {o_in:,} of them match all your filters.")
+        with b:
+            sc["conversion"] = sc.orders / sc.sessions
+            sc["rev_per_session"] = sc.revenue / sc.sessions
+            fig = px.scatter(sc, x="conversion", y="rev_per_session", size="sessions", color="channel", text="channel",
+                             size_max=64, color_discrete_sequence=SERIES,
+                             hover_data={"sessions": ":,", "orders": ":,", "revenue": ":$,.0f"})
+            fig.update_traces(textposition="top center")
+            fig.update_layout(xaxis_tickformat=".1%", yaxis_tickprefix="$", xaxis_title="Conversion (orders / sessions)",
+                              yaxis_title="Revenue per session", showlegend=False)
+            chart(style(fig, 380, "Channels: size, conversion and value per visit"))
 
-    src = s.groupby(["channel", "source"]).agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
-                                               revenue=("revenue", "sum")).reset_index()
-    src["conversion"] = src.orders / src.sessions
-    src["rev_per_session"] = src.revenue / src.sessions
-    st.dataframe(src.sort_values("revenue", ascending=False), hide_index=True, width="stretch", column_config={
-        "channel": "Channel", "source": "Source",
-        "sessions": st.column_config.NumberColumn("Sessions", format="%d"),
-        "orders": st.column_config.NumberColumn("Orders", format="%d"),
-        "revenue": st.column_config.NumberColumn("Order revenue", format="$%.0f"),
-        "conversion": st.column_config.ProgressColumn("Conversion", format="percent", min_value=0,
-                                                      max_value=float(max(src.conversion.max(), 0.01))),
-        "rev_per_session": st.column_config.NumberColumn("Revenue / session", format="$%.2f")})
+        src = s.groupby(["channel", "source"]).agg(sessions=("sessions", "sum"), orders=("orders", "sum"),
+                                                   revenue=("revenue", "sum")).reset_index()
+        src["conversion"] = src.orders / src.sessions
+        src["rev_per_session"] = src.revenue / src.sessions
+        st.dataframe(src.sort_values("revenue", ascending=False), hide_index=True, width="stretch", column_config={
+            "channel": "Channel", "source": "Source",
+            "sessions": st.column_config.NumberColumn("Sessions", format="%d"),
+            "orders": st.column_config.NumberColumn("Orders", format="%d"),
+            "revenue": st.column_config.NumberColumn("Order revenue", format="$%.0f"),
+            "conversion": st.column_config.ProgressColumn("Conversion", format="percent", min_value=0,
+                                                          max_value=float(max(src.conversion.max(), 0.01))),
+            "rev_per_session": st.column_config.NumberColumn("Revenue / session", format="$%.2f")})
 
-    a, b = st.columns([1.4, 1])
-    with a:
-        cm = s.assign(month=pd.to_datetime(s.day).dt.to_period("M").dt.to_timestamp()) \
-              .groupby(["month", "channel"]).agg(se=("sessions", "sum"), o=("orders", "sum")).reset_index()
-        cm["conversion"] = cm.o / cm.se
-        fig = px.line(cm, x="month", y="conversion", color="channel", color_discrete_sequence=SERIES)
-        fig.update_layout(yaxis_tickformat=".1%", xaxis_title="", yaxis_title="Conversion")
-        chart(style(fig, 360, "Conversion by channel, month by month"))
-    with b:
-        cd = f.pivot_table(index="channel", columns="device", values="net", aggfunc="sum").fillna(0)
-        fig = px.imshow(cd, text_auto="$.3s", aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, SKY]])
-        fig.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="")
-        chart(style(fig, 360, "Net revenue: channel × device"))
+        a, b = st.columns([1.4, 1])
+        with a:
+            cm = s.assign(month=pd.to_datetime(s.day).dt.to_period("M").dt.to_timestamp()) \
+                  .groupby(["month", "channel"]).agg(se=("sessions", "sum"), o=("orders", "sum")).reset_index()
+            cm["conversion"] = cm.o / cm.se
+            fig = px.line(cm, x="month", y="conversion", color="channel", color_discrete_sequence=SERIES)
+            fig.update_layout(yaxis_tickformat=".1%", xaxis_title="", yaxis_title="Conversion")
+            chart(style(fig, 360, "Conversion by channel, month by month"))
+        with b:
+            cd = f.pivot_table(index="channel", columns="device", values="net", aggfunc="sum").fillna(0)
+            fig = px.imshow(cd, text_auto="$.3s", aspect="auto", color_continuous_scale=[[0, T["soft"]], [1, SKY]])
+            fig.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="")
+            chart(style(fig, 360, "Net revenue: channel × device"))
 
 # ======================= Funnel & A/B =======================
 SOURCE_CHANNEL = {"gsearch": "Paid Search", "bsearch": "Paid Search", "socialbook": "Paid Social",
@@ -1017,7 +1039,10 @@ with T_FUN:
     fd = FD[(FD.session_date >= d_from) & (FD.session_date <= d_to) & FD.channel.isin(pick["f_channel"])
             & FD.device_type.isin(pick["f_device"])]
     pages = sorted(fd.landing_page.unique().tolist())
-    lp_pick = st.multiselect("Landing pages", pages, default=pages, key="f_landing")
+    if st.session_state.get("_f_landing_opts") != pages:
+        st.session_state["_f_landing_opts"] = pages
+        st.session_state["f_landing"] = pages
+    lp_pick = st.multiselect("Landing pages", pages, key="f_landing")
     fd = fd[fd.landing_page.isin(lp_pick or pages)]
     if fd.empty or fd.sessions.sum() == 0:
         st.info("No sessions in the current filters.")
@@ -1204,11 +1229,13 @@ def ask_run(sql):
     """Run checked SQL. On the laptop the warehouse is opened read-only for this one query and closed
     again, so Airflow can keep loading; file access is off and settings are locked either way."""
     if not LIVE:
-        return ask_snapshot_connection().sql(ask.limited(sql)).df()
+        with ask_snapshot_connection().cursor() as cur:
+            return cur.sql(ask.limited(sql)).df()
     try:
         con = duckdb.connect(DB, read_only=True)
     except duckdb.IOException:  # a load is writing right now
-        return ask_snapshot_connection().sql(ask.limited(sql)).df()
+        with ask_snapshot_connection().cursor() as cur:
+            return cur.sql(ask.limited(sql)).df()
     try:
         con.execute("SET enable_external_access = false")
         con.execute("SET lock_configuration = true")
@@ -1528,9 +1555,9 @@ with T_PIPE:
     a, b = st.columns([1.3, 1])
     with a:
         st.markdown("##### Freshness: when each table last got rows")
-        now = (datetime.now() if LIVE else
+        now = (datetime.now(timezone.utc).replace(tzinfo=None) if LIVE else
                pd.Timestamp(json.loads((SNAPSHOT / "snapshot.json").read_text())["taken_at"].replace(" UTC", "")).to_pydatetime()
-               if (SNAPSHOT / "snapshot.json").exists() else datetime.now())
+               if (SNAPSHOT / "snapshot.json").exists() else datetime.now(timezone.utc).replace(tzinfo=None))
         fr = q("""SELECT table_name, MAX(logged_at) last_load, SUM(rows_loaded) rows_loaded
                   FROM ops.load_log GROUP BY 1 ORDER BY 1""")
         fr["hours_since"] = ((pd.Timestamp(now) - pd.to_datetime(fr.last_load)).dt.total_seconds() / 3600).round(1)
