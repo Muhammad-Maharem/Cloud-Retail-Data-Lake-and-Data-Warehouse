@@ -44,21 +44,39 @@ def has_new_data(mode):
     """True if there is something to load: landing files, or rows waiting for a late parent."""
     if mode == "source":
         return True
+    import duckdb
     landing = Path(PROJECT) / "data" / "landing"
-    files = [f for f in landing.glob("*/*.csv") if f.parent.name != "_processed"]
+    done = set()
+    if Path(DB).exists():
+        try:
+            con = duckdb.connect(DB, read_only=True)
+        except duckdb.IOException:  # another task (dbt, the initial load) is writing: check again next run
+            print("warehouse is busy, skipping this run")
+            return False
+        try:
+            done = {(r[0], r[1]) for r in con.execute("SELECT table_name, file_name FROM ops.processed_files").fetchall()}
+        except duckdb.Error:
+            done = set()
+        finally:
+            con.close()
+    files = [f for f in landing.glob("*/*.csv") if f.parent.name != "_processed" and (f.parent.name, f.name) not in done]
     if files:
         print(f"{len(files)} landing files to load")
         return True
-    import duckdb
     if not Path(DB).exists():
         print("no warehouse yet: run the initial load first")
         return False
-    con = duckdb.connect(DB, read_only=True)
+    try:
+        con = duckdb.connect(DB, read_only=True)
+    except duckdb.IOException:
+        print("warehouse is busy, skipping this run")
+        return False
     try:
         waiting = con.execute("SELECT count(*) FROM ops.pending_records").fetchone()[0]
     except duckdb.Error:
         waiting = 0
-    con.close()
+    finally:
+        con.close()
     print(f"no landing files, {waiting} rows waiting for a parent")
     return waiting > 0
 
@@ -85,10 +103,12 @@ with DAG(
 
     incremental_load = BashOperator(
         task_id="incremental_load",
-        bash_command=(f"cd {PROJECT} && python scripts/incremental_load.py --from {{{{ params['from'] }}}} "
-                      "{% if params['until'] %}--until '{{ params['until'] }}'{% endif %} "
-                      '--run-id inc-{{ run_id | replace(":", "-") | replace("+", "") }}'),
-        env=ENV,
+        bash_command=(f'cd "{PROJECT}" && set -- --from "$TOYSTORE_FROM" --run-id "$TOYSTORE_RUN_ID"; '
+                      'if [ -n "$TOYSTORE_UNTIL" ]; then set -- "$@" --until "$TOYSTORE_UNTIL"; fi; '
+                      'python scripts/incremental_load.py "$@"'),
+        env={**ENV, "TOYSTORE_FROM": "{{ params['from'] }}",
+             "TOYSTORE_UNTIL": "{{ params['until'] or '' }}",
+             "TOYSTORE_RUN_ID": 'inc-{{ run_id | replace(":", "-") | replace("+", "") }}'},
     )
 
     dbt_snapshot = BashOperator(task_id="dbt_snapshot", bash_command=f"{DBT} snapshot", env=ENV)
