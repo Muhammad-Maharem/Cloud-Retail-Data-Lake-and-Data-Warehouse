@@ -49,6 +49,18 @@ variable "budget_emails" {
   type        = list(string)
 }
 
+variable "budget_start_date" {
+  description = "First day of the budget period (RFC3339). Must be the first of the current or a future month on initial creation."
+  type        = string
+  default     = "2026-12-01T00:00:00Z"
+}
+
+variable "storage_blob_data_contributor_principal_ids" {
+  description = "Entra object IDs (users or service principals) granted Storage Blob Data Contributor on the data lake."
+  type        = list(string)
+  default     = []
+}
+
 variable "tags" {
   description = "Tags on every resource."
   type        = map(string)

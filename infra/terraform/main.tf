@@ -20,7 +20,16 @@ resource "azurerm_storage_account" "lake" {
   is_hns_enabled                  = true # hierarchical namespace = ADLS Gen2
   min_tls_version                 = "TLS1_2"
   allow_nested_items_to_be_public = false
+  default_to_oauth_authentication = true
+  shared_access_key_enabled       = false
   tags                            = var.tags
+}
+
+resource "azurerm_role_assignment" "lake_blob_contributor" {
+  for_each             = toset(var.storage_blob_data_contributor_principal_ids)
+  scope                = azurerm_storage_account.lake.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = each.value
 }
 
 # raw: the CSVs as they arrived · processed: cleaned Parquet · curated: the star schema
@@ -54,7 +63,11 @@ resource "azurerm_consumption_budget_resource_group" "monthly" {
   time_grain        = "Monthly"
 
   time_period {
-    start_date = "2026-12-01T00:00:00Z"
+    start_date = var.budget_start_date
+  }
+
+  lifecycle {
+    ignore_changes = [time_period[0].start_date]
   }
 
   dynamic "notification" {
