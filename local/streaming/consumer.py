@@ -27,10 +27,22 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kafka_config import all_topics, client_config, unwrap  # noqa: E402
+from kafka_config import TABLES, all_topics, client_config, unwrap  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LANDING = ROOT / "data" / "landing"
+DEAD_LETTER = ROOT / "data" / "dead_letter"
+
+
+def dead_letter(topic, raw, error):
+    """Keep a message we could not read instead of dropping it: one JSON line per message.
+    Outside data/landing on purpose, so the incremental load never picks it up."""
+    DEAD_LETTER.mkdir(parents=True, exist_ok=True)
+    text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    line = json.dumps({"topic": topic, "error": str(error), "raw": text,
+                       "seen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+    with open(DEAD_LETTER / "malformed_messages.jsonl", "a", encoding="utf-8") as f:
+        f.write(line + "\n")
 
 
 def flush(buffer):
@@ -40,6 +52,8 @@ def flush(buffer):
     for table, rows in buffer.items():
         if not rows:
             continue
+        if table not in TABLES:
+            raise ValueError(f"unexpected table: {table!r}")
         d = LANDING / table
         d.mkdir(parents=True, exist_ok=True)
         tmp = d / f"part-{stamp}.csv.tmp"
@@ -69,7 +83,16 @@ def main(batch_size, flush_seconds, idle_exit, consumer=None):
         msg = consumer.poll(1.0)
         now = time.time()
         if msg is not None and msg.error() is None:
-            table, row = unwrap(msg.topic(), json.loads(msg.value()))
+            raw_val = msg.value()
+            if raw_val is None:
+                print("skipping empty message", file=sys.stderr)
+                continue
+            try:
+                table, row = unwrap(msg.topic(), json.loads(raw_val))
+            except (TypeError, ValueError, json.JSONDecodeError) as e:
+                print(f"malformed message on {msg.topic()} sent to the dead-letter file: {e}", file=sys.stderr)
+                dead_letter(msg.topic(), raw_val, e)
+                continue
             if table:
                 buffer.setdefault(table, []).append(row)
                 pending += 1

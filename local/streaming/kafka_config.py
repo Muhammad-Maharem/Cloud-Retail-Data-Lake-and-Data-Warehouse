@@ -15,6 +15,7 @@ Kafka in Docker or to a Fabric Eventstream (which speaks the Kafka protocol):
   KAFKA_SASL_PASSWORD    Eventstream connection string ("$ConnectionString" / the key).
                          Never commit them: put them in .env, which git ignores.
 """
+import json
 import os
 
 # parents first: the order events are sent in when they share a timestamp
@@ -41,14 +42,23 @@ def all_topics():
 
 def envelope(table, row):
     return {"table": table, "record_key": str(row[KEYS[table]]), "event_time": row.get("created_at"),
-            "payload": __import__("json").dumps(row)}
+            "payload": json.dumps(row)}
 
 
 def unwrap(topic, value):
     """(table, row) from a message, whichever shape it was sent in."""
+    if not isinstance(value, dict):
+        raise ValueError(f"invalid message payload type: {type(value).__name__}")
     if "payload" in value and "table" in value:
-        return value["table"], __import__("json").loads(value["payload"])
-    return topic[len(prefix()) + 1:], value
+        table = value["table"]
+        raw_payload = value["payload"]
+        row = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+    else:
+        table = topic[len(prefix()) + 1:]
+        row = value
+    if not isinstance(table, str) or table not in TABLES or not isinstance(row, dict):
+        raise ValueError(f"invalid table or payload: {table!r}")
+    return table, row
 
 
 def client_config(**extra):
