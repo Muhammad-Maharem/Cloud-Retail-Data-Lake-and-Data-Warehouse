@@ -20,7 +20,7 @@ schema = con.execute("""select schema_name from information_schema.schemata
 tables = [r[0] for r in con.execute(
     "select table_name from information_schema.tables where table_schema = ? order by 1", [schema]).fetchall()]
 for t in tables:
-    out = (CURATED / f"{t}.parquet").as_posix()
+    out = (CURATED / f"{t}.parquet").as_posix().replace("'", "''")
     con.execute(f"COPY {schema}.{t} TO '{out}' (FORMAT PARQUET)")
     print(f"{schema}.{t} -> data/curated/{t}.parquet ({con.execute(f'select count(*) from {schema}.{t}').fetchone()[0]:,} rows)")
 con.close()

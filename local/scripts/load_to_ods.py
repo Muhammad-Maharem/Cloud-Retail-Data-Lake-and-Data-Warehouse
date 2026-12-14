@@ -35,25 +35,30 @@ def fix_null_columns(con, table):
             con.execute(f'ALTER TABLE {table} ALTER COLUMN "{col}" TYPE VARCHAR')
 
 
+def _sql_str(val):
+    return "'" + str(val).replace("'", "''") + "'"
+
+
 def main(mode):
     summary = json.loads((PROCESSED / "_dq" / "dq_summary.json").read_text())
     run_id = summary["run_id"]
+    run_id_sql = _sql_str(run_id)
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(DB_PATH))
     for s in ("ods", "dq", "ops"):
         con.execute(f"CREATE SCHEMA IF NOT EXISTS {s}")
 
     for t in TABLES:
-        p = (PROCESSED / f"{t}.parquet").as_posix()
+        p = _sql_str((PROCESSED / f"{t}.parquet").as_posix())
         con.execute(f"""CREATE OR REPLACE TABLE ods.{t} AS
-                        SELECT *, '{run_id}' AS _run_id, '{t}.csv' AS _source_file,
+                        SELECT *, {run_id_sql} AS _run_id, '{t}.csv' AS _source_file,
                                (current_timestamp AT TIME ZONE 'UTC') AS _loaded_at
-                        FROM read_parquet('{p}')""")
+                        FROM read_parquet({p})""")
         print(f"ods.{t}: {con.execute(f'SELECT COUNT(*) FROM ods.{t}').fetchone()[0]:,} rows")
 
     for t in DQ_TABLES:
-        p = (PROCESSED / "_dq" / f"{t}.parquet").as_posix()
-        con.execute(f"CREATE OR REPLACE TABLE dq.{t} AS SELECT * FROM read_parquet('{p}')")
+        p = _sql_str((PROCESSED / "_dq" / f"{t}.parquet").as_posix())
+        con.execute(f"CREATE OR REPLACE TABLE dq.{t} AS SELECT * FROM read_parquet({p})")
         fix_null_columns(con, f"dq.{t}")
         print(f"dq.{t}: {con.execute(f'SELECT COUNT(*) FROM dq.{t}').fetchone()[0]:,} rows")
 
@@ -65,11 +70,11 @@ def main(mode):
                 "rows_already_loaded BIGINT, rows_pending BIGINT, watermark_after TIMESTAMP, logged_at TIMESTAMP)")
     con.execute("CREATE OR REPLACE TABLE ops.watermark AS "
                 + " UNION ALL ".join(f"SELECT '{t}' AS table_name, max(created_at)::TIMESTAMP AS last_created_at, "
-                                     f"'{run_id}' AS last_run_id FROM ods.{t}" for t in TABLES))
-    con.execute(f"""INSERT INTO ops.load_log
-                    SELECT r.run_id, '{mode}', r.table_name, 1, r.rows_in, r.rows_loaded, r.rows_rejected,
-                           r.rows_duplicate_removed, 0, w.last_created_at, (current_timestamp AT TIME ZONE 'UTC')
-                    FROM dq.reconciliation r JOIN ops.watermark w USING (table_name)""")
+                                     f"{run_id_sql} AS last_run_id FROM ods.{t}" for t in TABLES))
+    con.execute("""INSERT INTO ops.load_log
+                   SELECT r.run_id, ?, r.table_name, 1, r.rows_in, r.rows_loaded, r.rows_rejected,
+                          r.rows_duplicate_removed, 0, w.last_created_at, (current_timestamp AT TIME ZONE 'UTC')
+                   FROM dq.reconciliation r JOIN ops.watermark w USING (table_name)""", [mode])
     print(con.sql("SELECT * FROM ops.watermark ORDER BY table_name"))
     con.close()
     print(f"{mode} load complete:", DB_PATH)

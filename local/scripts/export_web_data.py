@@ -25,7 +25,8 @@ con = duckdb.connect()
 for f in SNAPSHOT.glob("*.parquet"):
     schema, table = f.stem.split(".", 1)
     con.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-    con.execute(f"CREATE VIEW {schema}.{table} AS SELECT * FROM read_parquet('{f.as_posix()}')")
+    p = f.as_posix().replace("'", "''")
+    con.execute(f"CREATE VIEW {schema}.{table} AS SELECT * FROM read_parquet('{p}')")
 
 items = con.sql(f"""
     SELECT f.order_id, d.date_day, f.order_time_key AS t, p.product_name AS product, v.device_type AS device,
@@ -44,7 +45,7 @@ items["ref"] = (items.refund > 0).astype(int)
 totals = dict(net=round(items.net.sum(), 2), gross=round(items.gross.sum(), 2), orders=int(items.order_id.nunique()),
               items=len(items), refund=round(items.refund.sum(), 2), margin=round(items.margin.sum(), 2),
               refundRate=round(float(items.ref.mean()), 4))
-totals["aov"] = round(totals["gross"] / totals["orders"], 2)
+totals["aov"] = round(totals["gross"] / totals["orders"], 2) if totals["orders"] else 0.0
 
 mon = items.groupby("m").agg(net=("net", "sum"), orders=("order_id", "nunique"), items=("net", "size"),
                               refund=("refund", "sum"), margin=("margin", "sum"), gross=("gross", "sum")).reset_index()
@@ -71,6 +72,10 @@ heat = items.groupby(["wd", "h"]).order_id.nunique().unstack(fill_value=0) \
 mix = items.groupby(["m", "product"]).net.sum().unstack(fill_value=0)
 loads = con.sql("""SELECT table_name, SUM(rows_in), SUM(rows_loaded), SUM(rows_rejected)
                    FROM ops.load_log GROUP BY 1 ORDER BY 2 DESC""").fetchall()
+unexplained_diff = int(con.sql("SELECT COALESCE(SUM(ABS(unexplained_diff)), 0) FROM dq.reconciliation").fetchone()[0])
+missing_keys = int(con.sql("""SELECT COUNT(*) FROM main_dwh.fact_order_items
+                              WHERE order_date_key IS NULL OR order_time_key IS NULL OR product_key IS NULL
+                                 OR device_key IS NULL OR traffic_key IS NULL""").fetchone()[0])
 
 data = {
     "note": "Toy Store DEPI project. Money in USD. months: [month, net, orders, items, refund, margin, gross]. "
@@ -84,7 +89,7 @@ data = {
     "productMix": {"products": list(mix.columns),
                    "rows": [[m] + [round(v) for v in row] for m, row in zip(mix.index, mix.values)]},
     "pipeline": {"tables": [[t, int(a), int(b), int(c)] for t, a, b, c in loads], "rulesCaught": "300/300",
-                 "unexplainedDiff": 0, "missingKeys": 0, "factRows": len(items)},
+                 "unexplainedDiff": unexplained_diff, "missingKeys": missing_keys, "factRows": len(items)},
 }
 OUT.write_text(json.dumps(data, separators=(",", ":"), default=int))
 print(f"wrote {OUT} ({OUT.stat().st_size:,} bytes): net ${totals['net']:,.2f}, {totals['items']:,} items")
